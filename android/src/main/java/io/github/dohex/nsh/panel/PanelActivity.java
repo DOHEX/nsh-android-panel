@@ -27,6 +27,21 @@ import java.util.function.Consumer;
  */
 public class PanelActivity extends Activity {
 
+    /** Public stable Intent extra key carrying the panel session ID. */
+    public static final String EXTRA_PANEL_ID = PanelOptionsHelper.EXTRA_PANEL_ID;
+
+    /** Public stable Intent extra key carrying options JSON. */
+    public static final String EXTRA_OPTIONS_JSON = PanelOptionsHelper.EXTRA_OPTIONS_JSON;
+
+    /** Public stable Intent extra key carrying caller parameters JSON. */
+    public static final String EXTRA_PARAMS_JSON = PanelOptionsHelper.EXTRA_PARAMS_JSON;
+
+    /** Public stable Intent extra key carrying dev server WebSocket URL override. */
+    public static final String EXTRA_DEV_SERVER_URL = PanelOptionsHelper.EXTRA_DEV_SERVER_URL;
+
+    /** Public stable Intent extra key carrying entry origin source identifier. */
+    public static final String EXTRA_SOURCE = PanelOptionsHelper.EXTRA_SOURCE;
+
     private String panelId;
     private NshView view;
     private PanelOptionsHelper.Options options;
@@ -43,21 +58,62 @@ public class PanelActivity extends Activity {
     private boolean isClosing = false;
 
     /**
-     * Intent factory creating a launch intent for PanelActivity.
+     * Intent factory creating a default launch intent for PanelActivity.
      */
-    public static Intent createIntent(Context context, String optionsJson) {
-        Intent intent = new Intent(context, PanelActivity.class);
-        if (optionsJson != null) {
-            intent.putExtra(PanelOptionsHelper.EXTRA_OPTIONS_JSON, optionsJson);
-        }
-        return intent;
+    public static Intent intent(Context context) {
+        return createIntent(context, null, null, null);
     }
 
     /**
-     * Factory alias matching the intent(...) contract.
+     * Factory alias matching the intent(Context, optionsJson) contract.
      */
     public static Intent intent(Context context, String optionsJson) {
-        return createIntent(context, optionsJson);
+        return createIntent(context, null, null, optionsJson);
+    }
+
+    /**
+     * Factory alias matching the intent(Context, paramsJson, optionsJson) contract.
+     */
+    public static Intent intent(Context context, String paramsJson, String optionsJson) {
+        return createIntent(context, null, paramsJson, optionsJson);
+    }
+
+    /**
+     * Factory alias matching the intent(Context, source, paramsJson, optionsJson) contract.
+     */
+    public static Intent intent(Context context, String source, String paramsJson, String optionsJson) {
+        return createIntent(context, source, paramsJson, optionsJson);
+    }
+
+    /**
+     * Intent factory creating a launch intent for PanelActivity with options JSON.
+     */
+    public static Intent createIntent(Context context, String optionsJson) {
+        return createIntent(context, null, null, optionsJson);
+    }
+
+    /**
+     * Intent factory creating a launch intent for PanelActivity with params JSON and options JSON.
+     */
+    public static Intent createIntent(Context context, String paramsJson, String optionsJson) {
+        return createIntent(context, null, paramsJson, optionsJson);
+    }
+
+    /**
+     * Intent factory creating a launch intent for PanelActivity with source, params JSON, and options JSON.
+     */
+    public static Intent createIntent(Context context, String source, String paramsJson, String optionsJson) {
+        Intent intent = new Intent(context, PanelActivity.class);
+        if (source != null) {
+            intent.putExtra(EXTRA_SOURCE, source);
+        }
+        if (paramsJson != null) {
+            intent.putExtra(EXTRA_PARAMS_JSON, paramsJson);
+        }
+        if (optionsJson != null) {
+            intent.putExtra(EXTRA_OPTIONS_JSON, optionsJson);
+        }
+        return intent;
     }
 
     @Override
@@ -65,7 +121,7 @@ public class PanelActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         Intent intent = getIntent();
-        String explicitId = (intent != null) ? intent.getStringExtra(PanelOptionsHelper.EXTRA_PANEL_ID) : null;
+        String explicitId = (intent != null) ? intent.getStringExtra(EXTRA_PANEL_ID) : null;
         if (explicitId != null && !explicitId.isEmpty()) {
             this.panelId = explicitId;
             PanelSessionRegistry.register(explicitId, this);
@@ -73,7 +129,7 @@ public class PanelActivity extends Activity {
             this.panelId = PanelSessionRegistry.allocate(this);
         }
 
-        String optionsJson = (intent != null) ? intent.getStringExtra(PanelOptionsHelper.EXTRA_OPTIONS_JSON) : null;
+        String optionsJson = (intent != null) ? intent.getStringExtra(EXTRA_OPTIONS_JSON) : null;
         this.options = PanelOptionsHelper.parseOptions(optionsJson);
 
         suppressOpenTransition();
@@ -93,28 +149,25 @@ public class PanelActivity extends Activity {
             animateBlur(targetPx, options.blurInMs, null);
         }
 
-        String source = extractSource(intent);
-        String action = (intent != null) ? intent.getAction() : null;
-        String text = extractText(intent);
-        String subject = (intent != null) ? intent.getStringExtra(Intent.EXTRA_SUBJECT) : null;
+        PanelOptionsHelper.ExtractedPayload payload = extractIntentPayload(intent, this.options.params);
 
         Map<String, Object> contextMap = PanelOptionsHelper.buildContextMap(
                 panelId,
-                source,
+                payload.source,
                 blurEnabled,
-                action,
-                text,
-                subject,
-                options.params
+                payload.action,
+                payload.text,
+                payload.subject,
+                payload.params
         );
         String contextJson = PanelOptionsHelper.buildContextJson(
                 panelId,
-                source,
+                payload.source,
                 blurEnabled,
-                action,
-                text,
-                subject,
-                options.params
+                payload.action,
+                payload.text,
+                payload.subject,
+                payload.params
         );
 
         PanelBridge.nativeOnPanelCreated(panelId, contextJson);
@@ -459,29 +512,35 @@ public class PanelActivity extends Activity {
         }
     }
 
-    private String extractSource(Intent intent) {
-        if (intent == null) return "app";
-        if (intent.hasExtra(PanelOptionsHelper.EXTRA_SOURCE)) {
-            return intent.getStringExtra(PanelOptionsHelper.EXTRA_SOURCE);
+    private PanelOptionsHelper.ExtractedPayload extractIntentPayload(final Intent intent, Object defaultParams) {
+        if (intent == null) {
+            return PanelOptionsHelper.extractPayload(null, (PanelOptionsHelper.ExtraProvider) null, defaultParams);
         }
         String action = intent.getAction();
-        if (Intent.ACTION_SEND.equals(action)) return "share";
-        if (Intent.ACTION_PROCESS_TEXT.equals(action)) return "processText";
-        if (action != null && !action.equals(Intent.ACTION_MAIN)) return "external";
-        return "app";
-    }
+        PanelOptionsHelper.ExtraProvider extraProvider = new PanelOptionsHelper.ExtraProvider() {
+            @Override
+            public Object getExtra(String key) {
+                try {
+                    return intent.getCharSequenceExtra(key);
+                } catch (Exception ignored) {
+                    try {
+                        return intent.getStringExtra(key);
+                    } catch (Exception e) {
+                        return null;
+                    }
+                }
+            }
 
-    private String extractText(Intent intent) {
-        if (intent == null) return null;
-        if (intent.hasExtra(Intent.EXTRA_PROCESS_TEXT)) {
-            CharSequence cs = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT);
-            return cs != null ? cs.toString() : null;
-        }
-        if (intent.hasExtra(Intent.EXTRA_TEXT)) {
-            CharSequence cs = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
-            return cs != null ? cs.toString() : null;
-        }
-        return null;
+            @Override
+            public boolean hasExtra(String key) {
+                try {
+                    return intent.hasExtra(key);
+                } catch (Exception ignored) {
+                    return false;
+                }
+            }
+        };
+        return PanelOptionsHelper.extractPayload(action, extraProvider, defaultParams);
     }
 
     private void startAppEngine() {
@@ -527,56 +586,51 @@ public class PanelActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (intent != null) {
-            String optionsJson = intent.getStringExtra(PanelOptionsHelper.EXTRA_OPTIONS_JSON);
-            String directParamsJson = intent.getStringExtra(PanelOptionsHelper.EXTRA_PARAMS_JSON);
-            String action = intent.getAction();
-            String text = extractText(intent);
-            String subject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
-
+            String optionsJson = intent.getStringExtra(EXTRA_OPTIONS_JSON);
             if (optionsJson != null) {
                 this.options = PanelOptionsHelper.updateOptions(this.options, optionsJson);
             }
 
-            String paramsJson = PanelOptionsHelper.extractParamsJson(
-                    optionsJson,
-                    directParamsJson,
-                    action,
-                    text,
-                    subject
-            );
-
-            if (directParamsJson != null || (optionsJson == null && (text != null || subject != null))) {
-                try {
-                    this.options.params = PanelOptionsHelper.parseJson(paramsJson);
-                } catch (Exception ignored) {
-                }
-            }
-
             applyWindowOptions();
 
-            if (this.options.blur && isBlurAvailable()) {
+            if (this.options != null && this.options.blur && isBlurAvailable()) {
                 setBlur(this.options.blurRadiusDp, this.options.blurInMs);
-            } else {
+            } else if (this.options != null) {
                 unblur(this.options.blurOutMs);
             }
 
-            String source = extractSource(intent);
-            boolean blurEnabled = isBlurAvailable() && this.options.blur;
+            Object defaultParams = (optionsJson != null && this.options != null) ? this.options.params : null;
+            PanelOptionsHelper.ExtractedPayload payload = extractIntentPayload(intent, defaultParams);
+            if (this.options != null) {
+                this.options.params = payload.params;
+            }
+
+            boolean blurEnabled = isBlurAvailable() && (this.options != null && this.options.blur);
 
             Map<String, Object> contextMap = PanelOptionsHelper.buildContextMap(
                     panelId,
-                    source,
+                    payload.source,
                     blurEnabled,
-                    action,
-                    text,
-                    subject,
-                    this.options.params
+                    payload.action,
+                    payload.text,
+                    payload.subject,
+                    payload.params
+            );
+            String contextJson = PanelOptionsHelper.buildContextJson(
+                    panelId,
+                    payload.source,
+                    blurEnabled,
+                    payload.action,
+                    payload.text,
+                    payload.subject,
+                    payload.params
             );
 
             if (view != null) {
                 view.setParams(contextMap);
             }
 
+            String paramsJson = PanelOptionsHelper.toJson(payload.params);
             PanelBridge.nativeOnParamsChanged(panelId, paramsJson);
         }
     }

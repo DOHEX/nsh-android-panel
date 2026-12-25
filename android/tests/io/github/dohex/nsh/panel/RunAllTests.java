@@ -9,6 +9,7 @@ public final class RunAllTests {
         PanelSessionRegistryTest.main(args);
         PanelOptionsHelperTest.main(args);
         PanelParamsHandoffTest.main(args);
+        PanelExternalIntentTest.main(args);
         System.out.println("All pure JDK unit tests passed successfully!");
     }
 }

@@ -2,6 +2,7 @@ package io.github.dohex.nsh.panel;
 
 import java.lang.reflect.Array;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +30,27 @@ public final class PanelOptionsHelper {
 
     /** Intent extra key carrying the entry origin source identifier. */
     public static final String EXTRA_SOURCE = "io.github.dohex.nsh.panel.SOURCE";
+
+    /** Android platform action for processing selected text. */
+    public static final String ACTION_PROCESS_TEXT = "android.intent.action.PROCESS_TEXT";
+
+    /** Android platform action for sharing content. */
+    public static final String ACTION_SEND = "android.intent.action.SEND";
+
+    /** Android platform action for viewing data. */
+    public static final String ACTION_VIEW = "android.intent.action.VIEW";
+
+    /** Android platform standard main launch action. */
+    public static final String ACTION_MAIN = "android.intent.action.MAIN";
+
+    /** Android platform extra key for processed text payload. */
+    public static final String EXTRA_PROCESS_TEXT = "android.intent.extra.PROCESS_TEXT";
+
+    /** Android platform extra key for shared text payload. */
+    public static final String EXTRA_TEXT = "android.intent.extra.TEXT";
+
+    /** Android platform extra key for shared subject payload. */
+    public static final String EXTRA_SUBJECT = "android.intent.extra.SUBJECT";
 
     private PanelOptionsHelper() {}
 
@@ -372,6 +394,212 @@ public final class PanelOptionsHelper {
     ) {
         Map<String, Object> map = buildContextMap(panelId, source, blurEnabled, action, text, subject, params);
         return toJson(map);
+    }
+
+    /**
+     * Provider interface abstracting extra lookup for pure JDK extraction.
+     */
+    public interface ExtraProvider {
+        Object getExtra(String key);
+        boolean hasExtra(String key);
+    }
+
+    /**
+     * Payload extracted safely from an external or contract Intent.
+     */
+    public static final class ExtractedPayload {
+        public final String source;
+        public final String action;
+        public final String text;
+        public final String subject;
+        public final Object params;
+
+        public ExtractedPayload(String source, String action, String text, String subject, Object params) {
+            this.source = source != null ? source : "app";
+            this.action = action;
+            this.text = text;
+            this.subject = subject;
+            this.params = params;
+        }
+    }
+
+    /**
+     * Lightweight pure-JDK representation of a launch contract Intent.
+     */
+    public static final class ContractIntent implements ExtraProvider {
+        private String action;
+        private final Map<String, Object> extras = new LinkedHashMap<>();
+
+        public ContractIntent() {}
+
+        public ContractIntent(String action) {
+            this.action = action;
+        }
+
+        public String getAction() {
+            return action;
+        }
+
+        public ContractIntent setAction(String action) {
+            this.action = action;
+            return this;
+        }
+
+        public ContractIntent putExtra(String key, Object value) {
+            if (value != null) {
+                extras.put(key, value);
+            } else {
+                extras.remove(key);
+            }
+            return this;
+        }
+
+        @Override
+        public Object getExtra(String key) {
+            return extras.get(key);
+        }
+
+        @Override
+        public boolean hasExtra(String key) {
+            return extras.containsKey(key);
+        }
+
+        public Map<String, Object> getExtras() {
+            return Collections.unmodifiableMap(extras);
+        }
+    }
+
+    /**
+     * Builds a contract Intent with options JSON only.
+     */
+    public static ContractIntent buildContractIntent(String optionsJson) {
+        return buildContractIntent(null, null, optionsJson);
+    }
+
+    /**
+     * Builds a contract Intent with params JSON and options JSON.
+     */
+    public static ContractIntent buildContractIntent(String paramsJson, String optionsJson) {
+        return buildContractIntent(null, paramsJson, optionsJson);
+    }
+
+    /**
+     * Builds a contract Intent with source, params JSON, and options JSON.
+     */
+    public static ContractIntent buildContractIntent(String source, String paramsJson, String optionsJson) {
+        ContractIntent intent = new ContractIntent();
+        if (source != null) {
+            intent.putExtra(EXTRA_SOURCE, source);
+        }
+        if (paramsJson != null) {
+            intent.putExtra(EXTRA_PARAMS_JSON, paramsJson);
+        }
+        if (optionsJson != null) {
+            intent.putExtra(EXTRA_OPTIONS_JSON, optionsJson);
+        }
+        return intent;
+    }
+
+    /**
+     * Safely converts an extra value to String if it is a CharSequence or Character.
+     * Returns null for non-string / non-CharSequence objects without throwing.
+     */
+    public static String safeExtractString(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof CharSequence || value instanceof Character) {
+            return value.toString();
+        }
+        return null;
+    }
+
+    /**
+     * Attributes the panel entry point source based on explicit EXTRA_SOURCE and Intent action.
+     */
+    public static String attributeSource(String explicitSource, String action) {
+        if (explicitSource != null && !explicitSource.trim().isEmpty()) {
+            return explicitSource.trim();
+        }
+        if (ACTION_PROCESS_TEXT.equals(action)) {
+            return "processText";
+        }
+        if (ACTION_SEND.equals(action)) {
+            return "share";
+        }
+        if (action != null && !ACTION_MAIN.equals(action)) {
+            return "external";
+        }
+        return "app";
+    }
+
+    /**
+     * Creates an {@link ExtraProvider} backed by a Map.
+     */
+    public static ExtraProvider fromMap(final Map<String, ?> map) {
+        if (map == null) {
+            return new ExtraProvider() {
+                @Override public Object getExtra(String key) { return null; }
+                @Override public boolean hasExtra(String key) { return false; }
+            };
+        }
+        return new ExtraProvider() {
+            @Override public Object getExtra(String key) { return map.get(key); }
+            @Override public boolean hasExtra(String key) { return map.containsKey(key); }
+        };
+    }
+
+    /**
+     * Safely extracts the Intent payload without crashing on missing or non-string extras.
+     */
+    public static ExtractedPayload extractPayload(String action, Map<String, ?> extras) {
+        return extractPayload(action, fromMap(extras), null);
+    }
+
+    /**
+     * Safely extracts the Intent payload with default caller options parameters.
+     */
+    public static ExtractedPayload extractPayload(String action, Map<String, ?> extras, Object optionsParams) {
+        return extractPayload(action, fromMap(extras), optionsParams);
+    }
+
+    /**
+     * Safely extracts the Intent payload from an {@link ExtraProvider}.
+     */
+    public static ExtractedPayload extractPayload(String action, ExtraProvider extras, Object optionsParams) {
+        if (extras == null) {
+            extras = fromMap(null);
+        }
+
+        String explicitSource = safeExtractString(extras.getExtra(EXTRA_SOURCE));
+        String source = attributeSource(explicitSource, action);
+
+        String text = null;
+        if (extras.hasExtra(EXTRA_PROCESS_TEXT)) {
+            text = safeExtractString(extras.getExtra(EXTRA_PROCESS_TEXT));
+        }
+        if (text == null && extras.hasExtra(EXTRA_TEXT)) {
+            text = safeExtractString(extras.getExtra(EXTRA_TEXT));
+        }
+
+        String subject = null;
+        if (extras.hasExtra(EXTRA_SUBJECT)) {
+            subject = safeExtractString(extras.getExtra(EXTRA_SUBJECT));
+        }
+
+        Object params = optionsParams;
+        if (extras.hasExtra(EXTRA_PARAMS_JSON)) {
+            String paramsJson = safeExtractString(extras.getExtra(EXTRA_PARAMS_JSON));
+            if (paramsJson != null && !paramsJson.trim().isEmpty()) {
+                try {
+                    params = parseJson(paramsJson);
+                } catch (Exception ignored) {
+                    params = paramsJson;
+                }
+            }
+        }
+
+        return new ExtractedPayload(source, action, text, subject, params);
     }
 
     /**
