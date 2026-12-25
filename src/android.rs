@@ -30,6 +30,7 @@ type RustListener<A> = Arc<dyn Fn(A) + Send + Sync + 'static>;
 struct AndroidState {
     current: Option<PanelContext>,
     blur_supported: bool,
+    blur_radius_dp: f32,
     params_callbacks: Vec<(u64, Callback<JsonValue>)>,
     params_listeners: Vec<(u64, RustListener<JsonValue>)>,
     blur_callbacks: Vec<(u64, Callback<bool>)>,
@@ -58,6 +59,7 @@ impl AndroidPanelHost {
         Self {
             state: Arc::new(Mutex::new(AndroidState {
                 blur_supported: true,
+                blur_radius_dp: 32.0,
                 ..Default::default()
             })),
         }
@@ -75,6 +77,14 @@ impl AndroidPanelHost {
         if let Some(ref mut current) = s.current {
             current.params = if params.is_null() { None } else { Some(params) };
         }
+    }
+
+    /// Returns the current blur radius in DP tracked by the Android host.
+    pub fn blur_radius_dp(&self) -> f32 {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .blur_radius_dp
     }
 
     /// Dispatches updated parameters received from onNewIntent to active listeners.
@@ -96,6 +106,9 @@ impl AndroidPanelHost {
         let (callbacks, listeners) = {
             let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
             s.blur_supported = blur_enabled;
+            if let Some(ref mut ctx) = s.current {
+                ctx.blur_enabled = blur_enabled && s.blur_radius_dp > 0.0;
+            }
             (s.blur_callbacks.clone(), s.blur_listeners.clone())
         };
         for (_, cb) in callbacks {
@@ -159,6 +172,21 @@ impl AndroidPanelHost {
             }
         })
     }
+
+    /// Registers a Rust listener for blur changes.
+    pub fn listen_blur(&self, f: impl Fn(bool) + Send + Sync + 'static) -> Stop {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let id = s.next_id;
+        s.next_id += 1;
+        s.blur_listeners.push((id, Arc::new(f)));
+        let weak = Arc::downgrade(&self.state);
+        Stop::new(move || {
+            if let Some(state) = weak.upgrade() {
+                let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+                s.blur_listeners.retain(|(i, _)| *i != id);
+            }
+        })
+    }
 }
 
 impl PanelHost for AndroidPanelHost {
@@ -177,10 +205,16 @@ impl PanelHost for AndroidPanelHost {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let id = format!("panel-{}", s.next_id);
         s.next_id += 1;
+        let blur_enabled = options.blur() && s.blur_supported;
+        s.blur_radius_dp = if blur_enabled {
+            options.blur_radius_dp()
+        } else {
+            0.0
+        };
         let ctx = PanelContext {
             id,
             source: PanelSource::App,
-            blur_enabled: options.blur(),
+            blur_enabled,
             action: None,
             text: None,
             subject: None,
@@ -193,11 +227,25 @@ impl PanelHost for AndroidPanelHost {
     fn close(&self) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.current = None;
+        s.blur_radius_dp = 0.0;
     }
 
-    fn set_blur(&self, _radius_dp: f32, _duration_ms: Option<u32>) {}
+    fn set_blur(&self, radius_dp: f32, _duration_ms: Option<u32>) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let clamped = radius_dp.max(0.0);
+        s.blur_radius_dp = clamped;
+        if let Some(ref mut ctx) = s.current {
+            ctx.blur_enabled = clamped > 0.0 && s.blur_supported;
+        }
+    }
 
-    fn unblur(&self, _duration_ms: Option<u32>) {}
+    fn unblur(&self, _duration_ms: Option<u32>) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.blur_radius_dp = 0.0;
+        if let Some(ref mut ctx) = s.current {
+            ctx.blur_enabled = false;
+        }
+    }
 
     fn open_main_app(&self, options: OpenMainAppOptions) {
         if let Some(params) = options.params {

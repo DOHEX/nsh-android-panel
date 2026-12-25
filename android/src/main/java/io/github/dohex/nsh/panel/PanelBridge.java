@@ -3,6 +3,8 @@ package io.github.dohex.nsh.panel;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
+import android.view.WindowManager;
 
 /**
  * JNI bridge between Rust panel host and Android Java PanelActivity / PanelSessionRegistry.
@@ -63,12 +65,24 @@ public final class PanelBridge {
     }
 
     /**
-     * Closes and finishes the active panel session activity.
+     * Closes and finishes the active panel session activity, unblurring first if active.
      *
      * @param context optional calling context
      */
     public static void closePanel(Context context) {
         Object active = PanelSessionRegistry.getActiveSession();
+        if (active instanceof PanelActivity) {
+            ((PanelActivity) active).runOnUiThread(() -> {
+                ((PanelActivity) active).closeWithUnblur();
+            });
+            return;
+        }
+        if (context instanceof PanelActivity) {
+            ((PanelActivity) context).runOnUiThread(() -> {
+                ((PanelActivity) context).closeWithUnblur();
+            });
+            return;
+        }
         if (active instanceof Activity) {
             ((Activity) active).finish();
             return;
@@ -124,6 +138,69 @@ public final class PanelBridge {
      */
     public static void openMainApp(boolean closePanel) {
         openMainApp(null, closePanel);
+    }
+
+    /**
+     * Smoothly animates blur on the active panel host window.
+     *
+     * @param radiusDp target blur radius in DP
+     * @param durationMs optional animation duration in milliseconds
+     */
+    public static void setBlur(float radiusDp, Integer durationMs) {
+        Object active = PanelSessionRegistry.getActiveSession();
+        if (active instanceof PanelActivity) {
+            ((PanelActivity) active).runOnUiThread(() -> {
+                ((PanelActivity) active).setBlur(radiusDp, durationMs);
+            });
+        }
+    }
+
+    /**
+     * Smoothly clears blur on the active panel host window over durationMs.
+     *
+     * @param durationMs optional animation duration in milliseconds
+     */
+    public static void unblur(Integer durationMs) {
+        Object active = PanelSessionRegistry.getActiveSession();
+        if (active instanceof PanelActivity) {
+            ((PanelActivity) active).runOnUiThread(() -> {
+                ((PanelActivity) active).unblur(durationMs);
+            });
+        }
+    }
+
+    /**
+     * Whether cross-window blur is supported on this Android environment.
+     */
+    public static boolean isBlurSupported() {
+        return isBlurSupported(null);
+    }
+
+    /**
+     * Whether cross-window blur is supported on this Android environment with the given context.
+     *
+     * @param context optional Context
+     */
+    public static boolean isBlurSupported(Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Context ctx = context;
+            if (ctx == null) {
+                Object active = PanelSessionRegistry.getActiveSession();
+                if (active instanceof Context) {
+                    ctx = (Context) active;
+                } else {
+                    Object presenting = PanelSessionRegistry.getPresentingActivity();
+                    if (presenting instanceof Context) {
+                        ctx = (Context) presenting;
+                    }
+                }
+            }
+            if (ctx != null) {
+                WindowManager wm = ctx.getSystemService(WindowManager.class);
+                return wm != null && wm.isCrossWindowBlurEnabled();
+            }
+        }
+        return false;
     }
 
     /**

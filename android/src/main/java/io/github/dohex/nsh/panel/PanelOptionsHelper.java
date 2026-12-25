@@ -65,6 +65,106 @@ public final class PanelOptionsHelper {
     }
 
     /**
+     * Clamps blur radius in DP to >= 0.0f.
+     */
+    public static float clampBlurRadius(float dp) {
+        if (Float.isNaN(dp) || dp < 0.0f) {
+            return 0.0f;
+        }
+        return dp;
+    }
+
+    /**
+     * Clamps duration in milliseconds to >= 0.
+     */
+    public static int clampDuration(int durationMs) {
+        return Math.max(0, durationMs);
+    }
+
+    /**
+     * Converts DP (density-independent pixels) to physical screen pixels based on display density.
+     */
+    public static int dpToPx(float dp, float density) {
+        if (Float.isNaN(dp) || dp <= 0.0f || Float.isNaN(density) || density <= 0.0f) {
+            return 0;
+        }
+        return Math.max(0, Math.round(dp * density));
+    }
+
+    /**
+     * Converts physical screen pixels to DP based on display density.
+     */
+    public static float pxToDp(int px, float density) {
+        if (px <= 0 || Float.isNaN(density) || density <= 0.0f) {
+            return 0.0f;
+        }
+        return px / density;
+    }
+
+    /**
+     * Interpolates blur radius between fromPx and toPx given a normalized animation fraction (0.0..1.0).
+     */
+    public static int interpolateBlurRadius(int fromPx, int toPx, float fraction) {
+        if (Float.isNaN(fraction) || fraction <= 0.0f) {
+            return fromPx;
+        }
+        if (fraction >= 1.0f) {
+            return toPx;
+        }
+        return Math.round(fromPx + (toPx - fromPx) * fraction);
+    }
+
+    /**
+     * Calculates the normalized progress fraction (0.0..1.0) of an animation given elapsed and duration ms.
+     */
+    public static float calculateAnimationFraction(long elapsedMs, long durationMs) {
+        if (durationMs <= 0) {
+            return 1.0f;
+        }
+        if (elapsedMs <= 0) {
+            return 0.0f;
+        }
+        if (elapsedMs >= durationMs) {
+            return 1.0f;
+        }
+        return (float) elapsedMs / (float) durationMs;
+    }
+
+    /**
+     * Normalizes bar appearance string to "auto", "light", or "dark".
+     */
+    public static String normalizeBarAppearance(String appearance) {
+        if (appearance == null) {
+            return "auto";
+        }
+        String lower = appearance.trim().toLowerCase();
+        if ("light".equals(lower)) {
+            return "light";
+        }
+        if ("dark".equals(lower)) {
+            return "dark";
+        }
+        return "auto";
+    }
+
+    /**
+     * Normalizes soft input mode string to "adjustResize", "adjustPan", or "adjustNothing".
+     */
+    public static String normalizeSoftInputMode(String mode) {
+        if (mode == null) {
+            return "adjustResize";
+        }
+        String lower = mode.trim().toLowerCase();
+        if ("adjustpan".equals(lower)) {
+            return "adjustPan";
+        }
+        if ("adjustnothing".equals(lower)) {
+            return "adjustNothing";
+        }
+        return "adjustResize";
+    }
+
+    /**
      * Parses an options JSON string into an {@link Options} instance with clamped values and defaults.
      */
     @SuppressWarnings("unchecked")
@@ -94,25 +194,25 @@ public final class PanelOptionsHelper {
             options.blur = (Boolean) map.get("blur");
         }
         if (map.containsKey("blurRadiusDp") && map.get("blurRadiusDp") instanceof Number) {
-            options.blurRadiusDp = ((Number) map.get("blurRadiusDp")).floatValue();
+            options.blurRadiusDp = clampBlurRadius(((Number) map.get("blurRadiusDp")).floatValue());
         }
         if (map.containsKey("blurInMs") && map.get("blurInMs") instanceof Number) {
-            options.blurInMs = ((Number) map.get("blurInMs")).intValue();
+            options.blurInMs = clampDuration(((Number) map.get("blurInMs")).intValue());
         }
         if (map.containsKey("blurOutMs") && map.get("blurOutMs") instanceof Number) {
-            options.blurOutMs = ((Number) map.get("blurOutMs")).intValue();
+            options.blurOutMs = clampDuration(((Number) map.get("blurOutMs")).intValue());
         }
         if (map.containsKey("dimAmount") && map.get("dimAmount") instanceof Number) {
             options.dimAmount = clampDimAmount(((Number) map.get("dimAmount")).floatValue());
         }
         if (map.containsKey("statusBarAppearance") && map.get("statusBarAppearance") instanceof String) {
-            options.statusBarAppearance = (String) map.get("statusBarAppearance");
+            options.statusBarAppearance = normalizeBarAppearance((String) map.get("statusBarAppearance"));
         }
         if (map.containsKey("navigationBarAppearance") && map.get("navigationBarAppearance") instanceof String) {
-            options.navigationBarAppearance = (String) map.get("navigationBarAppearance");
+            options.navigationBarAppearance = normalizeBarAppearance((String) map.get("navigationBarAppearance"));
         }
         if (map.containsKey("softInputMode") && map.get("softInputMode") instanceof String) {
-            options.softInputMode = (String) map.get("softInputMode");
+            options.softInputMode = normalizeSoftInputMode((String) map.get("softInputMode"));
         }
         if (map.containsKey("showWhenLocked") && map.get("showWhenLocked") instanceof Boolean) {
             options.showWhenLocked = (Boolean) map.get("showWhenLocked");

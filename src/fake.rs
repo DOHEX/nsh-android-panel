@@ -132,11 +132,18 @@ impl FakePanelHost {
     }
 
     fn dispatch_blur(&self, enabled: bool) {
-        let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        for (_, cb) in &state.blur_callbacks {
+        let (callbacks, listeners) = {
+            let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            state.blur_supported = enabled;
+            if let Some(ref mut ctx) = state.current {
+                ctx.blur_enabled = enabled && state.blur_radius_dp > 0.0;
+            }
+            (state.blur_callbacks.clone(), state.blur_listeners.clone())
+        };
+        for (_, cb) in &callbacks {
             cb.0.post(enabled);
         }
-        for (_, listener) in &state.blur_listeners {
+        for (_, listener) in &listeners {
             listener(enabled);
         }
     }
@@ -219,12 +226,19 @@ impl PanelHost for FakePanelHost {
 
     fn set_blur(&self, radius_dp: f32, _duration_ms: Option<u32>) {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        state.blur_radius_dp = radius_dp;
+        let clamped = radius_dp.max(0.0);
+        state.blur_radius_dp = clamped;
+        if let Some(ref mut ctx) = state.current {
+            ctx.blur_enabled = clamped > 0.0 && state.blur_supported;
+        }
     }
 
     fn unblur(&self, _duration_ms: Option<u32>) {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         state.blur_radius_dp = 0.0;
+        if let Some(ref mut ctx) = state.current {
+            ctx.blur_enabled = false;
+        }
     }
 
     fn open_main_app(&self, options: OpenMainAppOptions) {
