@@ -13,7 +13,16 @@ include = [
     "/src/**/*.rs",
     "/README.md",
     "/LICENSE",
+    "/android/nsh-android-panel.aar",
+    "/android/AndroidManifest.xml",
+    "/android/R.txt",
+    "/android/res/**/*",
+    "/android/src/**/*.java",
+    "/android/build.sh",
 ]
+
+[package.metadata.nsh.android]
+libraries = ["android/nsh-android-panel.aar"]
 
 [dependencies]
 nsh-core = "0.11"

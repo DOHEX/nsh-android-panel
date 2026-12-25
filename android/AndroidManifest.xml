@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.dohex.nsh.panel">
+
+    <uses-sdk android:minSdkVersion="26" />
+
+    <application>
+        <activity
+            android:name=".PanelActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.panel"
+            android:excludeFromRecents="true"
+            android:theme="@style/NshAndroidPanel.Theme"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" />
+    </application>
+
+</manifest>

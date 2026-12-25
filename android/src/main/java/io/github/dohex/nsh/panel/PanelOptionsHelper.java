@@ -1,0 +1,453 @@
+package io.github.dohex.nsh.panel;
+
+import java.lang.reflect.Array;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Pure JDK helper for parsing, normalizing, and serializing PanelOptions
+ * and namespaced PanelContext without Android platform dependencies.
+ */
+public final class PanelOptionsHelper {
+
+    /** Reserved host parameter namespace key for panel metadata. */
+    public static final String NSH_PANEL_KEY = "nshPanel";
+
+    /** Intent extra key carrying the unique allocated panel session ID. */
+    public static final String EXTRA_PANEL_ID = "io.github.dohex.nsh.panel.PANEL_ID";
+
+    /** Intent extra key carrying the options JSON string payload. */
+    public static final String EXTRA_OPTIONS_JSON = "io.github.dohex.nsh.panel.OPTIONS_JSON";
+
+    /** Intent extra key carrying the development server WebSocket URL override. */
+    public static final String EXTRA_DEV_SERVER_URL = "io.github.dohex.nsh.panel.DEV_SERVER_URL";
+
+    /** Intent extra key carrying the entry origin source identifier. */
+    public static final String EXTRA_SOURCE = "io.github.dohex.nsh.panel.SOURCE";
+
+    private PanelOptionsHelper() {}
+
+    /**
+     * Normalized options configuring a panel session window.
+     */
+    public static final class Options {
+        public Object params = null;
+        public boolean blur = true;
+        public float blurRadiusDp = 32.0f;
+        public int blurInMs = 300;
+        public int blurOutMs = 200;
+        public float dimAmount = 0.0f;
+        public String statusBarAppearance = "auto";
+        public String navigationBarAppearance = "auto";
+        public String softInputMode = "adjustResize";
+        public boolean showWhenLocked = false;
+        public boolean closeOnStop = false;
+        public boolean systemTransition = false;
+        public String devServerUrl = null;
+    }
+
+    /**
+     * Clamps dim amount between 0.0 and 1.0 inclusive.
+     */
+    public static float clampDimAmount(float value) {
+        if (Float.isNaN(value) || value < 0.0f) {
+            return 0.0f;
+        }
+        if (value > 1.0f) {
+            return 1.0f;
+        }
+        return value;
+    }
+
+    /**
+     * Parses an options JSON string into an {@link Options} instance with clamped values and defaults.
+     */
+    @SuppressWarnings("unchecked")
+    public static Options parseOptions(String json) {
+        Options options = new Options();
+        if (json == null || json.trim().isEmpty()) {
+            return options;
+        }
+
+        Object parsed;
+        try {
+            parsed = parseJson(json);
+        } catch (Exception e) {
+            return options;
+        }
+
+        if (!(parsed instanceof Map)) {
+            return options;
+        }
+
+        Map<String, Object> map = (Map<String, Object>) parsed;
+
+        if (map.containsKey("params")) {
+            options.params = map.get("params");
+        }
+        if (map.containsKey("blur") && map.get("blur") instanceof Boolean) {
+            options.blur = (Boolean) map.get("blur");
+        }
+        if (map.containsKey("blurRadiusDp") && map.get("blurRadiusDp") instanceof Number) {
+            options.blurRadiusDp = ((Number) map.get("blurRadiusDp")).floatValue();
+        }
+        if (map.containsKey("blurInMs") && map.get("blurInMs") instanceof Number) {
+            options.blurInMs = ((Number) map.get("blurInMs")).intValue();
+        }
+        if (map.containsKey("blurOutMs") && map.get("blurOutMs") instanceof Number) {
+            options.blurOutMs = ((Number) map.get("blurOutMs")).intValue();
+        }
+        if (map.containsKey("dimAmount") && map.get("dimAmount") instanceof Number) {
+            options.dimAmount = clampDimAmount(((Number) map.get("dimAmount")).floatValue());
+        }
+        if (map.containsKey("statusBarAppearance") && map.get("statusBarAppearance") instanceof String) {
+            options.statusBarAppearance = (String) map.get("statusBarAppearance");
+        }
+        if (map.containsKey("navigationBarAppearance") && map.get("navigationBarAppearance") instanceof String) {
+            options.navigationBarAppearance = (String) map.get("navigationBarAppearance");
+        }
+        if (map.containsKey("softInputMode") && map.get("softInputMode") instanceof String) {
+            options.softInputMode = (String) map.get("softInputMode");
+        }
+        if (map.containsKey("showWhenLocked") && map.get("showWhenLocked") instanceof Boolean) {
+            options.showWhenLocked = (Boolean) map.get("showWhenLocked");
+        }
+        if (map.containsKey("closeOnStop") && map.get("closeOnStop") instanceof Boolean) {
+            options.closeOnStop = (Boolean) map.get("closeOnStop");
+        }
+        if (map.containsKey("systemTransition") && map.get("systemTransition") instanceof Boolean) {
+            options.systemTransition = (Boolean) map.get("systemTransition");
+        }
+        if (map.containsKey("devServerUrl") && map.get("devServerUrl") instanceof String) {
+            options.devServerUrl = (String) map.get("devServerUrl");
+        }
+
+        return options;
+    }
+
+    /**
+     * Builds a namespaced context Map suitable for passing directly to {@code NshView.setParams}.
+     */
+    public static Map<String, Object> buildContextMap(
+            String panelId,
+            String source,
+            boolean blurEnabled,
+            String action,
+            String text,
+            String subject,
+            Object params
+    ) {
+        Map<String, Object> panelContext = new LinkedHashMap<>();
+        panelContext.put("id", panelId);
+        panelContext.put("source", source != null ? source : "app");
+        panelContext.put("blurEnabled", blurEnabled);
+        if (action != null) panelContext.put("action", action);
+        if (text != null) panelContext.put("text", text);
+        if (subject != null) panelContext.put("subject", subject);
+        if (params != null) panelContext.put("params", params);
+
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put(NSH_PANEL_KEY, panelContext);
+        return root;
+    }
+
+    /**
+     * Builds a namespaced context JSON string suitable for JNI dispatch.
+     */
+    public static String buildContextJson(
+            String panelId,
+            String source,
+            boolean blurEnabled,
+            String action,
+            String text,
+            String subject,
+            Object params
+    ) {
+        Map<String, Object> map = buildContextMap(panelId, source, blurEnabled, action, text, subject, params);
+        return toJson(map);
+    }
+
+    /**
+     * Serializes an arbitrary Java object (Maps, Lists, Strings, Numbers, Booleans) to JSON.
+     */
+    public static String toJson(Object value) {
+        StringBuilder out = new StringBuilder();
+        writeJson(out, value);
+        return out.toString();
+    }
+
+    private static void writeJson(StringBuilder out, Object value) {
+        if (value == null) {
+            out.append("null");
+        } else if (value instanceof Boolean) {
+            out.append(value);
+        } else if (value instanceof Number) {
+            double d = ((Number) value).doubleValue();
+            if (Double.isNaN(d) || Double.isInfinite(d)) {
+                out.append("null");
+            } else if (value instanceof Integer || value instanceof Long || value instanceof Short || value instanceof Byte) {
+                out.append(((Number) value).longValue());
+            } else {
+                out.append(value);
+            }
+        } else if (value instanceof CharSequence || value instanceof Character) {
+            writeJsonString(out, value.toString());
+        } else if (value instanceof Map) {
+            out.append('{');
+            boolean first = true;
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet()) {
+                if (!(entry.getKey() instanceof String)) continue;
+                if (!first) out.append(',');
+                first = false;
+                writeJsonString(out, (String) entry.getKey());
+                out.append(':');
+                writeJson(out, entry.getValue());
+            }
+            out.append('}');
+        } else if (value instanceof Iterable) {
+            out.append('[');
+            boolean first = true;
+            for (Object item : (Iterable<?>) value) {
+                if (!first) out.append(',');
+                first = false;
+                writeJson(out, item);
+            }
+            out.append(']');
+        } else if (value.getClass().isArray() && !(value instanceof byte[])) {
+            out.append('[');
+            for (int i = 0, n = Array.getLength(value); i < n; i++) {
+                if (i > 0) out.append(',');
+                writeJson(out, Array.get(value, i));
+            }
+            out.append(']');
+        } else {
+            out.append("null");
+        }
+    }
+
+    private static void writeJsonString(StringBuilder out, String s) {
+        out.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"': out.append("\\\""); break;
+                case '\\': out.append("\\\\"); break;
+                case '\n': out.append("\\n"); break;
+                case '\r': out.append("\\r"); break;
+                case '\t': out.append("\\t"); break;
+                case '\b': out.append("\\b"); break;
+                case '\f': out.append("\\f"); break;
+                default:
+                    if (c < 0x20) {
+                        out.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        out.append(c);
+                    }
+            }
+        }
+        out.append('"');
+    }
+
+    /**
+     * Parses a JSON string into nested Java Maps, Lists, Strings, Booleans, Numbers, or null.
+     */
+    public static Object parseJson(String text) {
+        if (text == null) return null;
+        JsonParser parser = new JsonParser(text.trim());
+        return parser.parse();
+    }
+
+    private static final class JsonParser {
+        private final String src;
+        private int idx = 0;
+
+        JsonParser(String src) {
+            this.src = src;
+        }
+
+        Object parse() {
+            skipWhitespace();
+            if (idx >= src.length()) return null;
+            Object val = parseValue();
+            skipWhitespace();
+            return val;
+        }
+
+        private void skipWhitespace() {
+            while (idx < src.length()) {
+                char c = src.charAt(idx);
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+                    idx++;
+                } else {
+                    break;
+                }
+            }
+        }
+
+        private Object parseValue() {
+            skipWhitespace();
+            if (idx >= src.length()) return null;
+            char c = src.charAt(idx);
+            if (c == '{') return parseObject();
+            if (c == '[') return parseArray();
+            if (c == '"') return parseString();
+            if (c == 't' || c == 'f') return parseBoolean();
+            if (c == 'n') return parseNull();
+            if (c == '-' || (c >= '0' && c <= '9')) return parseNumber();
+            throw new IllegalArgumentException("Unexpected character at " + idx + ": " + c);
+        }
+
+        private Map<String, Object> parseObject() {
+            idx++; // skip '{'
+            Map<String, Object> map = new LinkedHashMap<>();
+            skipWhitespace();
+            if (idx < src.length() && src.charAt(idx) == '}') {
+                idx++;
+                return map;
+            }
+            while (idx < src.length()) {
+                skipWhitespace();
+                String key = parseString();
+                skipWhitespace();
+                if (idx >= src.length() || src.charAt(idx) != ':') {
+                    throw new IllegalArgumentException("Expected ':' at " + idx);
+                }
+                idx++; // skip ':'
+                Object value = parseValue();
+                map.put(key, value);
+                skipWhitespace();
+                if (idx < src.length() && src.charAt(idx) == ',') {
+                    idx++;
+                } else if (idx < src.length() && src.charAt(idx) == '}') {
+                    idx++;
+                    break;
+                } else {
+                    throw new IllegalArgumentException("Expected ',' or '}' at " + idx);
+                }
+            }
+            return map;
+        }
+
+        private List<Object> parseArray() {
+            idx++; // skip '['
+            List<Object> list = new ArrayList<>();
+            skipWhitespace();
+            if (idx < src.length() && src.charAt(idx) == ']') {
+                idx++;
+                return list;
+            }
+            while (idx < src.length()) {
+                Object value = parseValue();
+                list.add(value);
+                skipWhitespace();
+                if (idx < src.length() && src.charAt(idx) == ',') {
+                    idx++;
+                } else if (idx < src.length() && src.charAt(idx) == ']') {
+                    idx++;
+                    break;
+                } else {
+                    throw new IllegalArgumentException("Expected ',' or ']' at " + idx);
+                }
+            }
+            return list;
+        }
+
+        private String parseString() {
+            if (src.charAt(idx) != '"') {
+                throw new IllegalArgumentException("Expected '\"' at " + idx);
+            }
+            idx++; // skip opening '"'
+            StringBuilder sb = new StringBuilder();
+            while (idx < src.length()) {
+                char c = src.charAt(idx++);
+                if (c == '"') {
+                    return sb.toString();
+                } else if (c == '\\') {
+                    if (idx >= src.length()) break;
+                    char esc = src.charAt(idx++);
+                    switch (esc) {
+                        case '"': sb.append('"'); break;
+                        case '\\': sb.append('\\'); break;
+                        case '/': sb.append('/'); break;
+                        case 'b': sb.append('\b'); break;
+                        case 'f': sb.append('\f'); break;
+                        case 'n': sb.append('\n'); break;
+                        case 'r': sb.append('\r'); break;
+                        case 't': sb.append('\t'); break;
+                        case 'u':
+                            if (idx + 4 <= src.length()) {
+                                String hex = src.substring(idx, idx + 4);
+                                idx += 4;
+                                sb.append((char) Integer.parseInt(hex, 16));
+                            }
+                            break;
+                        default:
+                            sb.append(esc);
+                            break;
+                    }
+                } else {
+                    sb.append(c);
+                }
+            }
+            return sb.toString();
+        }
+
+        private Boolean parseBoolean() {
+            if (src.startsWith("true", idx)) {
+                idx += 4;
+                return Boolean.TRUE;
+            }
+            if (src.startsWith("false", idx)) {
+                idx += 5;
+                return Boolean.FALSE;
+            }
+            throw new IllegalArgumentException("Invalid boolean at " + idx);
+        }
+
+        private Object parseNull() {
+            if (src.startsWith("null", idx)) {
+                idx += 4;
+                return null;
+            }
+            throw new IllegalArgumentException("Invalid null at " + idx);
+        }
+
+        private Number parseNumber() {
+            int start = idx;
+            if (src.charAt(idx) == '-') idx++;
+            while (idx < src.length() && src.charAt(idx) >= '0' && src.charAt(idx) <= '9') {
+                idx++;
+            }
+            boolean isFloat = false;
+            if (idx < src.length() && src.charAt(idx) == '.') {
+                isFloat = true;
+                idx++;
+                while (idx < src.length() && src.charAt(idx) >= '0' && src.charAt(idx) <= '9') {
+                    idx++;
+                }
+            }
+            if (idx < src.length() && (src.charAt(idx) == 'e' || src.charAt(idx) == 'E')) {
+                isFloat = true;
+                idx++;
+                if (idx < src.length() && (src.charAt(idx) == '+' || src.charAt(idx) == '-')) {
+                    idx++;
+                }
+                while (idx < src.length() && src.charAt(idx) >= '0' && src.charAt(idx) <= '9') {
+                    idx++;
+                }
+            }
+            String numStr = src.substring(start, idx);
+            if (isFloat) {
+                return Double.parseDouble(numStr);
+            } else {
+                long val = Long.parseLong(numStr);
+                if (val >= Integer.MIN_VALUE && val <= Integer.MAX_VALUE) {
+                    return (int) val;
+                }
+                return val;
+            }
+        }
+    }
+}
