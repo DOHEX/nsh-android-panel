@@ -3,17 +3,18 @@ use std::fmt;
 use nsh_core::{
     JsonValue,
     element::{
-        DECLARATIONS, IntoThrown, JsError, JsHost, JsIn, JsKind, JsObject, JsOwned, PropEnum,
-        PropError, Thrown, TsTypes, codes,
+        DECLARATIONS, JsError, JsHost, JsIn, JsKind, JsObject, JsOwned, PropEnum, PropError,
+        TsTypes, codes,
     },
-    prelude::*,
 };
+use serde::{Deserialize, Serialize};
 
 /// The reserved host parameter namespace key for panel metadata and caller parameters.
 pub const NSH_PANEL_KEY: &str = "nshPanel";
 
 /// Status bar and navigation bar icon appearance.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum BarAppearance {
     /// Automatically adapt bar appearance to match dark or light theme.
     #[default]
@@ -25,7 +26,8 @@ pub enum BarAppearance {
 }
 
 /// Soft input keyboard adjustment mode for the panel window.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum SoftInputMode {
     /// Resize the window contents so nothing is obscured by the keyboard.
     #[default]
@@ -70,12 +72,13 @@ impl nsh_core::element::JsValue for SoftInputMode {
 
     fn to_js<'a>(&self, host: &'a dyn JsHost) -> Result<JsOwned<'a>, PropError> {
         let name = <Self as PropEnum>::js_name(self);
-        host.new_string(name).map(|s| JsOwned::new(host, s.raw()))
+        host.new_string(name).map(|raw| JsOwned::new(host, raw))
     }
 }
 
 /// The origin that launched or invoked the panel session.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PropEnum, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum PanelSource {
     /// Launched programmatically from within the host app.
     #[default]
@@ -115,8 +118,9 @@ impl PanelSource {
 }
 
 /// Options configuring a transparent overlay panel session.
-#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Serialize, Deserialize)]
 #[prop(exact)]
+#[serde(rename_all = "camelCase")]
 pub struct PanelOptions {
     /// Optional caller-supplied parameters passed into the panel context.
     pub params: Option<JsonValue>,
@@ -204,8 +208,9 @@ impl PanelOptions {
 }
 
 /// Options for opening or handing off focus to the main application Activity.
-#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+#[derive(Debug, Clone, Default, PartialEq, JsObject, Serialize, Deserialize)]
 #[prop(exact)]
+#[serde(rename_all = "camelCase")]
 pub struct OpenMainAppOptions {
     /// Optional parameters to deliver to active main application listeners.
     pub params: Option<JsonValue>,
@@ -221,8 +226,9 @@ impl OpenMainAppOptions {
 }
 
 /// Active panel session context passed to the panel window on launch.
-#[derive(Debug, Clone, PartialEq, JsObject)]
+#[derive(Debug, Clone, PartialEq, JsObject, Serialize, Deserialize)]
 #[prop(exact)]
+#[serde(rename_all = "camelCase")]
 pub struct PanelContext {
     /// Unique identifier for this panel session.
     pub id: String,
@@ -326,7 +332,8 @@ impl PanelContext {
 }
 
 /// An error returned by Panel operations or indicating feature unavailability.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "message", rename_all = "camelCase")]
 pub enum PanelError {
     /// The panel feature or operation is unavailable on this platform.
     Unavailable,
@@ -360,17 +367,6 @@ impl fmt::Display for PanelError {
 
 impl std::error::Error for PanelError {}
 
-impl IntoThrown for PanelError {
-    fn into_thrown(self) -> Thrown {
-        match self {
-            Self::Unavailable => JsError::Error(self.to_string())
-                .with_code(codes::UNAVAILABLE)
-                .into_thrown(),
-            Self::Failed(msg) => JsError::Error(msg).into_thrown(),
-        }
-    }
-}
-
 impl From<PanelError> for JsError {
     fn from(error: PanelError) -> Self {
         match error {
@@ -397,13 +393,14 @@ impl nsh_core::element::JsValue for PanelError {
         if value.kind() != JsKind::Object {
             return Err(value.expected("an object"));
         }
-        let code = value.get("code")?.and_then(|v| v.as_string());
+        let code = value.field("code")?.get().as_string();
         if code.as_deref() == Some(codes::UNAVAILABLE) {
             Ok(Self::Unavailable)
         } else {
             let message = value
-                .get("message")?
-                .and_then(|v| v.as_string())
+                .field("message")?
+                .get()
+                .as_string()
                 .unwrap_or_default();
             Ok(Self::Failed(message))
         }
@@ -414,13 +411,13 @@ impl nsh_core::element::JsValue for PanelError {
         match self {
             Self::Unavailable => {
                 let code_val = host.new_string(codes::UNAVAILABLE)?;
-                host.set_prop(owned.get().raw(), "code", code_val)?;
+                host.set_field(owned.get().raw(), "code", code_val)?;
                 let msg_val = host.new_string(&self.to_string())?;
-                host.set_prop(owned.get().raw(), "message", msg_val)?;
+                host.set_field(owned.get().raw(), "message", msg_val)?;
             }
             Self::Failed(msg) => {
                 let msg_val = host.new_string(msg)?;
-                host.set_prop(owned.get().raw(), "message", msg_val)?;
+                host.set_field(owned.get().raw(), "message", msg_val)?;
             }
         }
         Ok(owned)

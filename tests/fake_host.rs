@@ -1,12 +1,13 @@
 use std::sync::{Arc, Mutex};
 
-use nsh_android_panel::{
-    FakePanelHost, OpenMainAppOptions, Panel, PanelContext, PanelOptions, PanelSource,
-};
+use nsh_android_panel::{FakePanelHost, OpenMainAppOptions, Panel, PanelOptions, PanelSource};
 use nsh_core::{JsonValue, fake::Fake};
+
+static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 #[test]
 fn fake_host_installs_and_reports_capabilities() {
+    let _lock = TEST_LOCK.lock().unwrap();
     let fake = Arc::new(FakePanelHost::default());
     fake.install();
 
@@ -17,6 +18,7 @@ fn fake_host_installs_and_reports_capabilities() {
 
 #[test]
 fn fake_host_manages_single_instance_session_lifecycle() {
+    let _lock = TEST_LOCK.lock().unwrap();
     let fake = Arc::new(FakePanelHost::default());
     fake.install();
 
@@ -96,6 +98,7 @@ fn fake_host_manages_single_instance_session_lifecycle() {
 
 #[test]
 fn fake_host_buffers_cold_handoff_and_delivers_warm_handoff() {
+    let _lock = TEST_LOCK.lock().unwrap();
     let fake = Arc::new(FakePanelHost::default());
     fake.install();
 
@@ -138,6 +141,7 @@ fn fake_host_buffers_cold_handoff_and_delivers_warm_handoff() {
 
 #[test]
 fn fake_host_handles_blur_availability_transitions() {
+    let _lock = TEST_LOCK.lock().unwrap();
     let fake = Arc::new(FakePanelHost::default());
     fake.install();
 
@@ -166,6 +170,7 @@ fn fake_host_handles_blur_availability_transitions() {
 
 #[test]
 fn fake_host_scripting_via_fake_call_interface() {
+    let _lock = TEST_LOCK.lock().unwrap();
     let fake = Arc::new(FakePanelHost::default());
     fake.install();
 

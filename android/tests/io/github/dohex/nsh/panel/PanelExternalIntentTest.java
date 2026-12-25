@@ -236,7 +236,7 @@ public final class PanelExternalIntentTest {
 
         // ACTION_VIEW -> external
         check("ACTION_VIEW attributes to external",
-                "external".equals(PanelOptionsHelper.attributeSource(null, PanelOptionsHelper.ACTION_VIEW)));
+                "external".equals(PanelOptionsHelper.attributeSource(null, "android.intent.action.VIEW")));
 
         // Custom external action -> external
         check("custom action attributes to external",

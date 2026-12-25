@@ -1,13 +1,15 @@
 use std::sync::{Arc, Mutex};
 
 use nsh_android_panel::{
-    FakePanelHost, NSH_PANEL_KEY, OpenMainAppOptions, Panel, PanelContext, PanelOptions,
-    PanelSource,
+    FakePanelHost, NSH_PANEL_KEY, OpenMainAppOptions, Panel, PanelOptions, PanelSource,
 };
 use nsh_core::{JsonValue, fake::Fake};
 
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
 #[test]
 fn example_app_main_app_and_panel_lifecycle_end_to_end() {
+    let _lock = TEST_LOCK.lock().unwrap();
     let fake = Arc::new(FakePanelHost::default());
     fake.install();
 
@@ -21,7 +23,7 @@ fn example_app_main_app_and_panel_lifecycle_end_to_end() {
     // Main App registers listener for future handoffs from panel sessions
     let received_handoffs = Arc::new(Mutex::new(Vec::new()));
     let slot = received_handoffs.clone();
-    let _stop_handoff = Panel::on_main_app_handoff(move |data: JsonValue| {
+    let _stop_handoff = fake.listen_handoff(move |data: JsonValue| {
         slot.lock().unwrap().push(data);
     });
 
@@ -54,7 +56,7 @@ fn example_app_main_app_and_panel_lifecycle_end_to_end() {
     // 3. Panel session hears live parameter updates (onNewIntent re-launch)
     let params_updates = Arc::new(Mutex::new(Vec::new()));
     let p_slot = params_updates.clone();
-    let _stop_params = Panel::on_params_change(move |new_params: JsonValue| {
+    let _stop_params = fake.listen_params(move |new_params: JsonValue| {
         p_slot.lock().unwrap().push(new_params);
     });
 
@@ -79,7 +81,7 @@ fn example_app_main_app_and_panel_lifecycle_end_to_end() {
     // 4. Panel session hears live blur availability changes
     let blur_changes = Arc::new(Mutex::new(Vec::new()));
     let b_slot = blur_changes.clone();
-    let _stop_blur = Panel::on_blur_change(move |blur_available: bool| {
+    let _stop_blur = fake.listen_blur(move |blur_available: bool| {
         b_slot.lock().unwrap().push(blur_available);
     });
 
@@ -120,6 +122,7 @@ fn example_app_main_app_and_panel_lifecycle_end_to_end() {
 
 #[test]
 fn example_app_external_intent_first_frame_routing_and_dismiss_animation() {
+    let _lock = TEST_LOCK.lock().unwrap();
     let fake = Arc::new(FakePanelHost::default());
     fake.install();
 

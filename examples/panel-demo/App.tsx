@@ -118,7 +118,7 @@ function PanelOverlay(props: { context: PanelContext }) {
         }}
       />
 
-      {/* Sheet Modal Container */}
+      {/* Sheet Panel Container */}
       <View
         style={{
           backgroundColor: "#ffffff",

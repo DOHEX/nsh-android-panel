@@ -18,6 +18,7 @@ pub const FAKE_NAME: &str = "nsh-android-panel";
 ///
 /// Safety: `Callback::post` schedules asynchronous calls to the engine thread,
 /// and is safe to call across thread boundaries.
+#[derive(Clone)]
 struct ThreadSafeCallback<A>(Callback<A, ()>);
 
 unsafe impl<A> Send for ThreadSafeCallback<A> {}
@@ -135,8 +136,9 @@ impl FakePanelHost {
         let (callbacks, listeners) = {
             let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
             state.blur_supported = enabled;
+            let radius = state.blur_radius_dp;
             if let Some(ref mut ctx) = state.current {
-                ctx.blur_enabled = enabled && state.blur_radius_dp > 0.0;
+                ctx.blur_enabled = enabled && radius > 0.0;
             }
             (state.blur_callbacks.clone(), state.blur_listeners.clone())
         };
@@ -228,8 +230,9 @@ impl PanelHost for FakePanelHost {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let clamped = radius_dp.max(0.0);
         state.blur_radius_dp = clamped;
+        let blur_supported = state.blur_supported;
         if let Some(ref mut ctx) = state.current {
-            ctx.blur_enabled = clamped > 0.0 && state.blur_supported;
+            ctx.blur_enabled = clamped > 0.0 && blur_supported;
         }
     }
 
@@ -242,11 +245,12 @@ impl PanelHost for FakePanelHost {
     }
 
     fn open_main_app(&self, options: OpenMainAppOptions) {
+        let close = options.close_panel();
         if let Some(params) = options.params {
             self.dispatch_handoff(params);
         }
 
-        if options.close_panel() {
+        if close {
             let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
             state.current = None;
             state.blur_radius_dp = 0.0;

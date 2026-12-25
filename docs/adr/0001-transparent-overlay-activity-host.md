@@ -10,4 +10,4 @@ We host transparent overlay panels inside a standard translucent Android Activit
 ## Consequences
 
 - Panel Activities require an isolated task (`taskAffinity="${applicationId}.panel"`, `launchMode="singleTask"`, `excludeFromRecents="true"`) to avoid disrupting the main app task stack.
-- The AAR must be byte-reproducible and compiled against API 26 with `android.jar`, verified via `./android/build.sh --check`.
+- The AAR must be byte-reproducible, targeting `minSdkVersion="26"` and compiling against Android API 34 SDK `android.jar` to access API 31+ blur, API 33+ predictive back, and API 34+ activity transition APIs, verified via `./android/build.sh --check`.

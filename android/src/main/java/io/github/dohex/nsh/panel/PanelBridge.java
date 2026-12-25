@@ -29,9 +29,29 @@ public final class PanelBridge {
     public static native void nativeOnParamsChanged(String panelId, String paramsJson);
 
     /**
+     * Native hook called when an active panel receives an external intent payload or params update on re-launch.
+     */
+    public static native void nativeOnPayloadChanged(
+            String panelId,
+            String source,
+            String action,
+            String text,
+            String subject,
+            String paramsJson);
+
+    /**
      * Native hook called when system cross-window blur availability changes.
      */
     public static native void nativeOnBlurChanged(boolean blurEnabled);
+
+    /**
+     * Opens or updates a transparent overlay panel session activity without an explicit Context.
+     *
+     * @param optionsJson the serialized options JSON string
+     */
+    public static void openPanel(String optionsJson) {
+        openPanel(null, optionsJson);
+    }
 
     /**
      * Opens or updates a transparent overlay panel session activity.
@@ -62,6 +82,13 @@ public final class PanelBridge {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         }
         targetContext.startActivity(intent);
+    }
+
+    /**
+     * Closes and finishes the active panel session activity, unblurring first if active.
+     */
+    public static void closePanel() {
+        closePanel(null);
     }
 
     /**
@@ -144,6 +171,16 @@ public final class PanelBridge {
      * Smoothly animates blur on the active panel host window.
      *
      * @param radiusDp target blur radius in DP
+     * @param durationMs animation duration in milliseconds (negative indicates default duration)
+     */
+    public static void setBlur(float radiusDp, int durationMs) {
+        setBlur(radiusDp, durationMs >= 0 ? Integer.valueOf(durationMs) : null);
+    }
+
+    /**
+     * Smoothly animates blur on the active panel host window.
+     *
+     * @param radiusDp target blur radius in DP
      * @param durationMs optional animation duration in milliseconds
      */
     public static void setBlur(float radiusDp, Integer durationMs) {
@@ -153,6 +190,15 @@ public final class PanelBridge {
                 ((PanelActivity) active).setBlur(radiusDp, durationMs);
             });
         }
+    }
+
+    /**
+     * Smoothly clears blur on the active panel host window.
+     *
+     * @param durationMs animation duration in milliseconds (negative indicates default duration)
+     */
+    public static void unblur(int durationMs) {
+        unblur(durationMs >= 0 ? Integer.valueOf(durationMs) : null);
     }
 
     /**

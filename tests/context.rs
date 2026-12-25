@@ -114,7 +114,7 @@ fn panel_context_to_host_params_roundtrips() {
 fn panel_options_defaults_match_spec() {
     let opts = PanelOptions::default();
     assert_eq!(opts.params, None);
-    assert_eq!(opts.blur(), true);
+    assert!(opts.blur());
     assert_eq!(opts.blur_radius_dp(), 32.0);
     assert_eq!(opts.blur_in_ms(), 300);
     assert_eq!(opts.blur_out_ms(), 200);
@@ -122,9 +122,9 @@ fn panel_options_defaults_match_spec() {
     assert_eq!(opts.status_bar_appearance(), BarAppearance::Auto);
     assert_eq!(opts.navigation_bar_appearance(), BarAppearance::Auto);
     assert_eq!(opts.soft_input_mode(), SoftInputMode::AdjustResize);
-    assert_eq!(opts.show_when_locked(), false);
-    assert_eq!(opts.close_on_stop(), false);
-    assert_eq!(opts.system_transition(), false);
+    assert!(!opts.show_when_locked());
+    assert!(!opts.close_on_stop());
+    assert!(!opts.system_transition());
     assert_eq!(opts.dev_server_url, None);
 
     // Clamping of dim_amount
@@ -145,13 +145,13 @@ fn panel_options_defaults_match_spec() {
 fn open_main_app_options_defaults_match_spec() {
     let opts = OpenMainAppOptions::default();
     assert_eq!(opts.params, None);
-    assert_eq!(opts.close_panel(), true);
+    assert!(opts.close_panel());
 
     let custom = OpenMainAppOptions {
         params: Some(JsonValue::from("hello")),
         close_panel: Some(false),
     };
-    assert_eq!(custom.close_panel(), false);
+    assert!(!custom.close_panel());
 }
 
 #[test]
