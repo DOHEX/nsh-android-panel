@@ -21,6 +21,9 @@ public final class PanelOptionsHelper {
     /** Intent extra key carrying the options JSON string payload. */
     public static final String EXTRA_OPTIONS_JSON = "io.github.dohex.nsh.panel.OPTIONS_JSON";
 
+    /** Intent extra key carrying the caller-supplied params JSON payload directly. */
+    public static final String EXTRA_PARAMS_JSON = "io.github.dohex.nsh.panel.PARAMS_JSON";
+
     /** Intent extra key carrying the development server WebSocket URL override. */
     public static final String EXTRA_DEV_SERVER_URL = "io.github.dohex.nsh.panel.DEV_SERVER_URL";
 
@@ -125,6 +128,108 @@ public final class PanelOptionsHelper {
         }
 
         return options;
+    }
+
+    /**
+     * Updates an existing Options instance with new options parsed from JSON,
+     * modifying only the specified properties and preserving existing configurations.
+     */
+    @SuppressWarnings("unchecked")
+    public static Options updateOptions(Options current, String updateJson) {
+        if (current == null) {
+            return parseOptions(updateJson);
+        }
+        if (updateJson == null || updateJson.trim().isEmpty()) {
+            return current;
+        }
+
+        Object parsed;
+        try {
+            parsed = parseJson(updateJson);
+        } catch (Exception e) {
+            return current;
+        }
+
+        if (!(parsed instanceof Map)) {
+            return current;
+        }
+
+        Map<String, Object> map = (Map<String, Object>) parsed;
+
+        if (map.containsKey("params")) {
+            current.params = map.get("params");
+        }
+        if (map.containsKey("blur") && map.get("blur") instanceof Boolean) {
+            current.blur = (Boolean) map.get("blur");
+        }
+        if (map.containsKey("blurRadiusDp") && map.get("blurRadiusDp") instanceof Number) {
+            current.blurRadiusDp = ((Number) map.get("blurRadiusDp")).floatValue();
+        }
+        if (map.containsKey("blurInMs") && map.get("blurInMs") instanceof Number) {
+            current.blurInMs = ((Number) map.get("blurInMs")).intValue();
+        }
+        if (map.containsKey("blurOutMs") && map.get("blurOutMs") instanceof Number) {
+            current.blurOutMs = ((Number) map.get("blurOutMs")).intValue();
+        }
+        if (map.containsKey("dimAmount") && map.get("dimAmount") instanceof Number) {
+            current.dimAmount = clampDimAmount(((Number) map.get("dimAmount")).floatValue());
+        }
+        if (map.containsKey("statusBarAppearance") && map.get("statusBarAppearance") instanceof String) {
+            current.statusBarAppearance = (String) map.get("statusBarAppearance");
+        }
+        if (map.containsKey("navigationBarAppearance") && map.get("navigationBarAppearance") instanceof String) {
+            current.navigationBarAppearance = (String) map.get("navigationBarAppearance");
+        }
+        if (map.containsKey("softInputMode") && map.get("softInputMode") instanceof String) {
+            current.softInputMode = (String) map.get("softInputMode");
+        }
+        if (map.containsKey("showWhenLocked") && map.get("showWhenLocked") instanceof Boolean) {
+            current.showWhenLocked = (Boolean) map.get("showWhenLocked");
+        }
+        if (map.containsKey("closeOnStop") && map.get("closeOnStop") instanceof Boolean) {
+            current.closeOnStop = (Boolean) map.get("closeOnStop");
+        }
+        if (map.containsKey("systemTransition") && map.get("systemTransition") instanceof Boolean) {
+            current.systemTransition = (Boolean) map.get("systemTransition");
+        }
+        if (map.containsKey("devServerUrl") && map.get("devServerUrl") instanceof String) {
+            current.devServerUrl = (String) map.get("devServerUrl");
+        }
+
+        return current;
+    }
+
+    /**
+     * Extracts or derives caller parameters as a JSON string suitable for JNI dispatch.
+     * Prioritizes directParamsJson, then optionsJson nested params, then external intent payloads.
+     */
+    public static String extractParamsJson(
+            String optionsJson,
+            String directParamsJson,
+            String action,
+            String text,
+            String subject
+    ) {
+        if (directParamsJson != null && !directParamsJson.trim().isEmpty()) {
+            return directParamsJson.trim();
+        }
+
+        if (optionsJson != null && !optionsJson.trim().isEmpty()) {
+            Options options = parseOptions(optionsJson);
+            if (options.params != null) {
+                return toJson(options.params);
+            }
+        }
+
+        if (text != null || subject != null || (action != null && !"android.intent.action.MAIN".equals(action))) {
+            Map<String, Object> externalPayload = new LinkedHashMap<>();
+            if (action != null) externalPayload.put("action", action);
+            if (text != null) externalPayload.put("text", text);
+            if (subject != null) externalPayload.put("subject", subject);
+            return toJson(externalPayload);
+        }
+
+        return "null";
     }
 
     /**

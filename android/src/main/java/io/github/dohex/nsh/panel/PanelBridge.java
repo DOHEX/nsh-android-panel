@@ -79,6 +79,54 @@ public final class PanelBridge {
     }
 
     /**
+     * Resolves the application's launch Intent via PackageManager.getLaunchIntentForPackage
+     * and brings the primary Activity to the foreground.
+     *
+     * @param context optional calling context (resolves active panel or presenting activity if null)
+     * @param closePanel whether to finish the active panel activity (default true)
+     */
+    public static void openMainApp(Context context, boolean closePanel) {
+        Context targetContext = context;
+        if (targetContext == null) {
+            Object active = PanelSessionRegistry.getActiveSession();
+            if (active instanceof Context) {
+                targetContext = (Context) active;
+            } else {
+                Object presenting = PanelSessionRegistry.getPresentingActivity();
+                if (presenting instanceof Context) {
+                    targetContext = (Context) presenting;
+                }
+            }
+        }
+
+        if (targetContext != null) {
+            android.content.pm.PackageManager pm = targetContext.getPackageManager();
+            if (pm != null) {
+                Intent launchIntent = pm.getLaunchIntentForPackage(targetContext.getPackageName());
+                if (launchIntent != null) {
+                    if (!(targetContext instanceof Activity)) {
+                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    }
+                    targetContext.startActivity(launchIntent);
+                }
+            }
+        }
+
+        if (closePanel) {
+            closePanel(targetContext);
+        }
+    }
+
+    /**
+     * Resolves the application's launch Intent and brings the primary Activity to the foreground.
+     *
+     * @param closePanel whether to finish the active panel activity (default true)
+     */
+    public static void openMainApp(boolean closePanel) {
+        openMainApp(null, closePanel);
+    }
+
+    /**
      * Whether the transparent panel host is supported on this Android environment.
      */
     public static boolean isSupported() {

@@ -58,8 +58,10 @@ trap 'rm -rf "$UNIT_TEST_DIR"' EXIT
 javac --release 11 -d "$UNIT_TEST_DIR" \
     "$ANDROID_DIR/src/main/java/io/github/dohex/nsh/panel/PanelSessionRegistry.java" \
     "$ANDROID_DIR/src/main/java/io/github/dohex/nsh/panel/PanelOptionsHelper.java" \
+    "$ANDROID_DIR/src/main/java/io/github/dohex/nsh/panel/PanelHandoffQueue.java" \
     "$ANDROID_DIR/tests/io/github/dohex/nsh/panel/PanelSessionRegistryTest.java" \
     "$ANDROID_DIR/tests/io/github/dohex/nsh/panel/PanelOptionsHelperTest.java" \
+    "$ANDROID_DIR/tests/io/github/dohex/nsh/panel/PanelParamsHandoffTest.java" \
     "$ANDROID_DIR/tests/io/github/dohex/nsh/panel/RunAllTests.java"
 
 java -cp "$UNIT_TEST_DIR" io.github.dohex.nsh.panel.RunAllTests

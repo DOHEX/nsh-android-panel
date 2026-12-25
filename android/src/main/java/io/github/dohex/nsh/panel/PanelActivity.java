@@ -194,11 +194,52 @@ public class PanelActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent != null && intent.hasExtra(PanelOptionsHelper.EXTRA_OPTIONS_JSON)) {
-            String json = intent.getStringExtra(PanelOptionsHelper.EXTRA_OPTIONS_JSON);
-            this.options = PanelOptionsHelper.parseOptions(json);
+        if (intent != null) {
+            String optionsJson = intent.getStringExtra(PanelOptionsHelper.EXTRA_OPTIONS_JSON);
+            String directParamsJson = intent.getStringExtra(PanelOptionsHelper.EXTRA_PARAMS_JSON);
+            String action = intent.getAction();
+            String text = extractText(intent);
+            String subject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+
+            if (optionsJson != null) {
+                this.options = PanelOptionsHelper.updateOptions(this.options, optionsJson);
+            }
+
+            String paramsJson = PanelOptionsHelper.extractParamsJson(
+                    optionsJson,
+                    directParamsJson,
+                    action,
+                    text,
+                    subject
+            );
+
+            if (directParamsJson != null || (optionsJson == null && (text != null || subject != null))) {
+                try {
+                    this.options.params = PanelOptionsHelper.parseJson(paramsJson);
+                } catch (Exception ignored) {
+                }
+            }
+
             applyWindowOptions();
-            PanelBridge.nativeOnParamsChanged(panelId, json);
+
+            String source = extractSource(intent);
+            boolean blurEnabled = isBlurAvailable() && this.options.blur;
+
+            Map<String, Object> contextMap = PanelOptionsHelper.buildContextMap(
+                    panelId,
+                    source,
+                    blurEnabled,
+                    action,
+                    text,
+                    subject,
+                    this.options.params
+            );
+
+            if (view != null) {
+                view.setParams(contextMap);
+            }
+
+            PanelBridge.nativeOnParamsChanged(panelId, paramsJson);
         }
     }
 

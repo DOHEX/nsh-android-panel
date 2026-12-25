@@ -24,13 +24,18 @@ pub fn android_host() -> Arc<AndroidPanelHost> {
         .clone()
 }
 
+type RustListener<A> = Arc<dyn Fn(A) + Send + Sync + 'static>;
+
 #[derive(Default)]
 struct AndroidState {
     current: Option<PanelContext>,
     blur_supported: bool,
-    params_listeners: Vec<(u64, Callback<JsonValue>)>,
-    blur_listeners: Vec<(u64, Callback<bool>)>,
-    handoff_listeners: Vec<(u64, Callback<JsonValue>)>,
+    params_callbacks: Vec<(u64, Callback<JsonValue>)>,
+    params_listeners: Vec<(u64, RustListener<JsonValue>)>,
+    blur_callbacks: Vec<(u64, Callback<bool>)>,
+    blur_listeners: Vec<(u64, RustListener<bool>)>,
+    handoff_callbacks: Vec<(u64, Callback<JsonValue>)>,
+    handoff_listeners: Vec<(u64, RustListener<JsonValue>)>,
     handoff_queue: Vec<JsonValue>,
     next_id: u64,
 }
@@ -64,27 +69,95 @@ impl AndroidPanelHost {
         s.current = context;
     }
 
+    /// Updates caller parameters on the active panel context.
+    pub fn update_params(&self, params: JsonValue) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref mut current) = s.current {
+            current.params = if params.is_null() { None } else { Some(params) };
+        }
+    }
+
     /// Dispatches updated parameters received from onNewIntent to active listeners.
     pub fn dispatch_params(&self, params: JsonValue) {
-        let listeners = {
+        let (callbacks, listeners) = {
             let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            s.params_listeners.clone()
+            (s.params_callbacks.clone(), s.params_listeners.clone())
         };
-        for (_, cb) in listeners {
+        for (_, cb) in callbacks {
             cb.post(params.clone());
+        }
+        for (_, listener) in listeners {
+            listener(params.clone());
         }
     }
 
     /// Dispatches blur change notifications to active listeners.
     pub fn dispatch_blur_change(&self, blur_enabled: bool) {
-        let listeners = {
+        let (callbacks, listeners) = {
             let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
             s.blur_supported = blur_enabled;
-            s.blur_listeners.clone()
+            (s.blur_callbacks.clone(), s.blur_listeners.clone())
         };
-        for (_, cb) in listeners {
+        for (_, cb) in callbacks {
             cb.post(blur_enabled);
         }
+        for (_, listener) in listeners {
+            listener(blur_enabled);
+        }
+    }
+
+    /// Dispatches handoff parameters to registered listeners, or buffers in cold start queue.
+    pub fn dispatch_handoff(&self, params: JsonValue) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.handoff_callbacks.is_empty() && s.handoff_listeners.is_empty() {
+            s.handoff_queue.push(params);
+        } else {
+            let callbacks = s.handoff_callbacks.clone();
+            let listeners = s.handoff_listeners.clone();
+            drop(s);
+            for (_, cb) in callbacks {
+                cb.post(params.clone());
+            }
+            for (_, listener) in listeners {
+                listener(params.clone());
+            }
+        }
+    }
+
+    /// Registers a Rust listener for parameter changes.
+    pub fn listen_params(&self, f: impl Fn(JsonValue) + Send + Sync + 'static) -> Stop {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let id = s.next_id;
+        s.next_id += 1;
+        s.params_listeners.push((id, Arc::new(f)));
+        let weak = Arc::downgrade(&self.state);
+        Stop::new(move || {
+            if let Some(state) = weak.upgrade() {
+                let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+                s.params_listeners.retain(|(i, _)| *i != id);
+            }
+        })
+    }
+
+    /// Registers a Rust listener for main app handoff payloads, draining any queued cold start items.
+    pub fn listen_handoff(&self, f: impl Fn(JsonValue) + Send + Sync + 'static) -> Stop {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let id = s.next_id;
+        s.next_id += 1;
+        let listener: RustListener<JsonValue> = Arc::new(f);
+        s.handoff_listeners.push((id, listener.clone()));
+        let queued = std::mem::take(&mut s.handoff_queue);
+        drop(s);
+        for item in queued {
+            listener(item);
+        }
+        let weak = Arc::downgrade(&self.state);
+        Stop::new(move || {
+            if let Some(state) = weak.upgrade() {
+                let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+                s.handoff_listeners.retain(|(i, _)| *i != id);
+            }
+        })
     }
 }
 
@@ -127,18 +200,11 @@ impl PanelHost for AndroidPanelHost {
     fn unblur(&self, _duration_ms: Option<u32>) {}
 
     fn open_main_app(&self, options: OpenMainAppOptions) {
+        if let Some(params) = options.params {
+            self.dispatch_handoff(params);
+        }
         if options.close_panel() {
             self.close();
-        }
-        if let Some(params) = options.params {
-            let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if s.handoff_listeners.is_empty() {
-                s.handoff_queue.push(params);
-            } else {
-                for (_, cb) in &s.handoff_listeners {
-                    cb.post(params.clone());
-                }
-            }
         }
     }
 
@@ -146,12 +212,12 @@ impl PanelHost for AndroidPanelHost {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let id = s.next_id;
         s.next_id += 1;
-        s.params_listeners.push((id, listener));
+        s.params_callbacks.push((id, listener));
         let weak = Arc::downgrade(&self.state);
         Stop::new(move || {
             if let Some(state) = weak.upgrade() {
                 let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-                s.params_listeners.retain(|(i, _)| *i != id);
+                s.params_callbacks.retain(|(i, _)| *i != id);
             }
         })
     }
@@ -160,12 +226,12 @@ impl PanelHost for AndroidPanelHost {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let id = s.next_id;
         s.next_id += 1;
-        s.blur_listeners.push((id, listener));
+        s.blur_callbacks.push((id, listener));
         let weak = Arc::downgrade(&self.state);
         Stop::new(move || {
             if let Some(state) = weak.upgrade() {
                 let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-                s.blur_listeners.retain(|(i, _)| *i != id);
+                s.blur_callbacks.retain(|(i, _)| *i != id);
             }
         })
     }
@@ -174,8 +240,9 @@ impl PanelHost for AndroidPanelHost {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let id = s.next_id;
         s.next_id += 1;
-        s.handoff_listeners.push((id, listener.clone()));
+        s.handoff_callbacks.push((id, listener.clone()));
         let queued = std::mem::take(&mut s.handoff_queue);
+        drop(s);
         for item in queued {
             listener.post(item);
         }
@@ -183,7 +250,7 @@ impl PanelHost for AndroidPanelHost {
         Stop::new(move || {
             if let Some(state) = weak.upgrade() {
                 let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-                s.handoff_listeners.retain(|(i, _)| *i != id);
+                s.handoff_callbacks.retain(|(i, _)| *i != id);
             }
         })
     }
@@ -199,14 +266,49 @@ impl PanelHost for AndroidPanelHost {
 
 // JNI bridge exports matching io.github.dohex.nsh.panel.PanelBridge
 
+/// Helper safely extracting a UTF-8 string from a Java `jstring`.
+unsafe fn jstring_to_string(env: *mut c_void, jstr: *mut c_void) -> Option<String> {
+    if env.is_null() || jstr.is_null() {
+        return None;
+    }
+    let vtable = *(env as *mut *mut *const ());
+    let get_string_utf_chars: unsafe extern "system" fn(
+        *mut c_void,
+        *mut c_void,
+        *mut u8,
+    ) -> *const std::ffi::c_char = std::mem::transmute(*vtable.add(169));
+    let release_string_utf_chars: unsafe extern "system" fn(
+        *mut c_void,
+        *mut c_void,
+        *const std::ffi::c_char,
+    ) = std::mem::transmute(*vtable.add(170));
+
+    let chars = get_string_utf_chars(env, jstr, std::ptr::null_mut());
+    if chars.is_null() {
+        return None;
+    }
+    let s = std::ffi::CStr::from_ptr(chars)
+        .to_str()
+        .ok()
+        .map(|s| s.to_string());
+    release_string_utf_chars(env, jstr, chars);
+    s
+}
+
 /// JNI entry point called by `PanelBridge.nativeOnPanelCreated(String, String)`.
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_github_dohex_nsh_panel_PanelBridge_nativeOnPanelCreated(
-    _env: *mut c_void,
+    env: *mut c_void,
     _class: *mut c_void,
     _panel_id: *mut c_void,
-    _context_json: *mut c_void,
+    context_json: *mut c_void,
 ) {
+    if let Some(json_str) = jstring_to_string(env, context_json) {
+        if let Ok(value) = serde_json::from_str::<JsonValue>(&json_str) {
+            let ctx = PanelContext::from_host_params(Some(&value));
+            android_host().set_current_context(ctx);
+        }
+    }
 }
 
 /// JNI entry point called by `PanelBridge.nativeOnPanelDestroyed(String)`.
@@ -222,11 +324,16 @@ pub unsafe extern "C" fn Java_io_github_dohex_nsh_panel_PanelBridge_nativeOnPane
 /// JNI entry point called by `PanelBridge.nativeOnParamsChanged(String, String)`.
 #[no_mangle]
 pub unsafe extern "C" fn Java_io_github_dohex_nsh_panel_PanelBridge_nativeOnParamsChanged(
-    _env: *mut c_void,
+    env: *mut c_void,
     _class: *mut c_void,
     _panel_id: *mut c_void,
-    _params_json: *mut c_void,
+    params_json: *mut c_void,
 ) {
+    if let Some(json_str) = jstring_to_string(env, params_json) {
+        let value = serde_json::from_str(&json_str).unwrap_or(JsonValue::Null);
+        android_host().update_params(value.clone());
+        android_host().dispatch_params(value);
+    }
 }
 
 /// JNI entry point called by `PanelBridge.nativeOnBlurChanged(boolean)`.

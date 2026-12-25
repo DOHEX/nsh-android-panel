@@ -228,8 +228,9 @@ impl PanelHost for FakePanelHost {
     }
 
     fn open_main_app(&self, options: OpenMainAppOptions) {
-        let params = options.params.clone().unwrap_or(JsonValue::Null);
-        self.dispatch_handoff(params);
+        if let Some(params) = options.params {
+            self.dispatch_handoff(params);
+        }
 
         if options.close_panel() {
             let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
