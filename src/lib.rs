@@ -5,15 +5,20 @@ use std::sync::Arc;
 
 use nsh_core::prelude::*;
 
+#[doc(hidden)]
 pub mod android;
 mod fake;
 mod panel;
-mod seam;
+#[doc(hidden)]
+pub mod seam;
 mod types;
 
+#[doc(hidden)]
 pub use android::{AndroidPanelHost, android_host};
+#[doc(hidden)]
 pub use fake::{FAKE_NAME, FakePanelHost};
 pub use panel::Panel;
+#[doc(hidden)]
 pub use seam::{PanelHost, backend, set_backend};
 pub use types::{
     BarAppearance, NSH_PANEL_KEY, OpenMainAppOptions, PanelContext, PanelError, PanelOptions,

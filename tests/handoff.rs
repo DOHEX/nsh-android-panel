@@ -5,8 +5,11 @@ use nsh_android_panel::{
 };
 use nsh_core::{JsonValue, fake::Fake};
 
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
 #[test]
 fn fake_host_buffers_multiple_cold_handoffs_in_fifo_order() {
+    let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fake = Arc::new(FakePanelHost::default());
     fake.install();
 
@@ -62,6 +65,7 @@ fn fake_host_buffers_multiple_cold_handoffs_in_fifo_order() {
 
 #[test]
 fn fake_host_cold_handoff_prevents_duplicate_delivery_to_second_listener() {
+    let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fake = Arc::new(FakePanelHost::default());
     fake.install();
 
@@ -108,6 +112,7 @@ fn fake_host_cold_handoff_prevents_duplicate_delivery_to_second_listener() {
 
 #[test]
 fn fake_host_stop_handles_cleanly_unregister_listeners() {
+    let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let fake = Arc::new(FakePanelHost::default());
     fake.install();
 
@@ -173,6 +178,7 @@ fn fake_host_stop_handles_cleanly_unregister_listeners() {
 
 #[test]
 fn android_host_buffers_cold_handoff_and_dispatches_warm_handoff() {
+    let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let host = Arc::new(AndroidPanelHost::new());
     set_backend(Some(host.clone()));
 
@@ -230,6 +236,7 @@ fn android_host_buffers_cold_handoff_and_dispatches_warm_handoff() {
 
 #[test]
 fn android_host_param_updates_and_stop_disposal() {
+    let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let host = Arc::new(AndroidPanelHost::new());
     set_backend(Some(host.clone()));
 

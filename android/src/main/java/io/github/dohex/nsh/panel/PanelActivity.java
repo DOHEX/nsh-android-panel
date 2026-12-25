@@ -18,6 +18,7 @@ import android.window.OnBackInvokedDispatcher;
 
 import com.longbridge.nsh.NshView;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -58,10 +59,138 @@ public class PanelActivity extends Activity {
     private boolean isClosing = false;
 
     /**
-     * Intent factory creating a default launch intent for PanelActivity.
+     * Fluent builder constructing a configured launch Intent for PanelActivity.
      */
-    public static Intent intent(Context context) {
-        return createIntent(context, null, null, null);
+    public static final class IntentBuilder extends Intent {
+        private String source = null;
+        private String paramsJson = null;
+        private final Map<String, Object> optionsMap = new LinkedHashMap<>();
+
+        public IntentBuilder(Context context) {
+            super(context, PanelActivity.class);
+        }
+
+        public IntentBuilder source(String source) {
+            this.source = source;
+            if (source != null) {
+                putExtra(EXTRA_SOURCE, source);
+            } else {
+                removeExtra(EXTRA_SOURCE);
+            }
+            return this;
+        }
+
+        public IntentBuilder params(String paramsJson) {
+            this.paramsJson = paramsJson;
+            if (paramsJson != null) {
+                putExtra(EXTRA_PARAMS_JSON, paramsJson);
+                try {
+                    optionsMap.put("params", PanelOptionsHelper.parseJson(paramsJson));
+                } catch (Exception ignored) {
+                    optionsMap.put("params", paramsJson);
+                }
+            } else {
+                removeExtra(EXTRA_PARAMS_JSON);
+                optionsMap.remove("params");
+            }
+            updateOptionsExtra();
+            return this;
+        }
+
+        public IntentBuilder blur(boolean blur) {
+            optionsMap.put("blur", blur);
+            updateOptionsExtra();
+            return this;
+        }
+
+        public IntentBuilder blurRadiusDp(float blurRadiusDp) {
+            optionsMap.put("blurRadiusDp", PanelOptionsHelper.clampBlurRadius(blurRadiusDp));
+            updateOptionsExtra();
+            return this;
+        }
+
+        public IntentBuilder blurInMs(int blurInMs) {
+            optionsMap.put("blurInMs", PanelOptionsHelper.clampDuration(blurInMs));
+            updateOptionsExtra();
+            return this;
+        }
+
+        public IntentBuilder blurOutMs(int blurOutMs) {
+            optionsMap.put("blurOutMs", PanelOptionsHelper.clampDuration(blurOutMs));
+            updateOptionsExtra();
+            return this;
+        }
+
+        public IntentBuilder dimAmount(float dimAmount) {
+            optionsMap.put("dimAmount", PanelOptionsHelper.clampDimAmount(dimAmount));
+            updateOptionsExtra();
+            return this;
+        }
+
+        public IntentBuilder statusBarAppearance(String statusBarAppearance) {
+            optionsMap.put("statusBarAppearance", PanelOptionsHelper.normalizeBarAppearance(statusBarAppearance));
+            updateOptionsExtra();
+            return this;
+        }
+
+        public IntentBuilder navigationBarAppearance(String navigationBarAppearance) {
+            optionsMap.put("navigationBarAppearance", PanelOptionsHelper.normalizeBarAppearance(navigationBarAppearance));
+            updateOptionsExtra();
+            return this;
+        }
+
+        public IntentBuilder softInputMode(String softInputMode) {
+            optionsMap.put("softInputMode", PanelOptionsHelper.normalizeSoftInputMode(softInputMode));
+            updateOptionsExtra();
+            return this;
+        }
+
+        public IntentBuilder showWhenLocked(boolean showWhenLocked) {
+            optionsMap.put("showWhenLocked", showWhenLocked);
+            updateOptionsExtra();
+            return this;
+        }
+
+        public IntentBuilder closeOnStop(boolean closeOnStop) {
+            optionsMap.put("closeOnStop", closeOnStop);
+            updateOptionsExtra();
+            return this;
+        }
+
+        public IntentBuilder systemTransition(boolean systemTransition) {
+            optionsMap.put("systemTransition", systemTransition);
+            updateOptionsExtra();
+            return this;
+        }
+
+        public IntentBuilder devServerUrl(String devServerUrl) {
+            if (devServerUrl != null) {
+                optionsMap.put("devServerUrl", devServerUrl);
+            } else {
+                optionsMap.remove("devServerUrl");
+            }
+            updateOptionsExtra();
+            return this;
+        }
+
+        private void updateOptionsExtra() {
+            if (optionsMap.isEmpty()) {
+                removeExtra(EXTRA_OPTIONS_JSON);
+            } else {
+                putExtra(EXTRA_OPTIONS_JSON, PanelOptionsHelper.toJson(optionsMap));
+            }
+        }
+
+        public Intent build() {
+            return this;
+        }
+    }
+
+    /**
+     * Intent factory creating a fluent builder for PanelActivity launch intent.
+     */
+    public static IntentBuilder intent(Context context) {
+        return new IntentBuilder(context);
     }
 
     /**
@@ -514,10 +643,10 @@ public class PanelActivity extends Activity {
 
     private PanelOptionsHelper.ExtractedPayload extractIntentPayload(final Intent intent, Object defaultParams) {
         if (intent == null) {
-            return PanelOptionsHelper.extractPayload(null, (PanelOptionsHelper.ExtraProvider) null, defaultParams);
+            return PanelOptionsHelper.extractPayload(null, (PanelOptionsHelper.ExtraAccessor) null, defaultParams);
         }
         String action = intent.getAction();
-        PanelOptionsHelper.ExtraProvider extraProvider = new PanelOptionsHelper.ExtraProvider() {
+        PanelOptionsHelper.ExtraAccessor extraAccessor = new PanelOptionsHelper.ExtraAccessor() {
             @Override
             public Object getExtra(String key) {
                 try {
@@ -540,7 +669,7 @@ public class PanelActivity extends Activity {
                 }
             }
         };
-        return PanelOptionsHelper.extractPayload(action, extraProvider, defaultParams);
+        return PanelOptionsHelper.extractPayload(action, extraAccessor, defaultParams);
     }
 
     private void startAppEngine() {
@@ -601,8 +730,28 @@ public class PanelActivity extends Activity {
 
             Object defaultParams = (optionsJson != null && this.options != null) ? this.options.params : null;
             PanelOptionsHelper.ExtractedPayload payload = extractIntentPayload(intent, defaultParams);
-            if (this.options != null) {
-                this.options.params = payload.params;
+
+            String directParamsJson = intent.getStringExtra(EXTRA_PARAMS_JSON);
+            String paramsJson = PanelOptionsHelper.extractParamsJson(
+                    optionsJson,
+                    directParamsJson,
+                    payload.action,
+                    payload.text,
+                    payload.subject
+            );
+
+            if (payload.params != null) {
+                if (this.options != null) {
+                    this.options.params = payload.params;
+                }
+            } else if (!"null".equals(paramsJson)) {
+                try {
+                    Object parsed = PanelOptionsHelper.parseJson(paramsJson);
+                    if (this.options != null) {
+                        this.options.params = parsed;
+                    }
+                } catch (Exception ignored) {
+                }
             }
 
             boolean blurEnabled = isBlurAvailable() && (this.options != null && this.options.blur);
@@ -614,7 +763,7 @@ public class PanelActivity extends Activity {
                     payload.action,
                     payload.text,
                     payload.subject,
-                    payload.params
+                    (this.options != null) ? this.options.params : payload.params
             );
             String contextJson = PanelOptionsHelper.buildContextJson(
                     panelId,
@@ -623,14 +772,21 @@ public class PanelActivity extends Activity {
                     payload.action,
                     payload.text,
                     payload.subject,
-                    payload.params
+                    (this.options != null) ? this.options.params : payload.params
             );
 
             if (view != null) {
                 view.setParams(contextMap);
             }
 
-            String paramsJson = PanelOptionsHelper.toJson(payload.params);
+            PanelBridge.nativeOnPayloadChanged(
+                    panelId,
+                    payload.source,
+                    payload.action,
+                    payload.text,
+                    payload.subject,
+                    paramsJson
+            );
             PanelBridge.nativeOnParamsChanged(panelId, paramsJson);
         }
     }

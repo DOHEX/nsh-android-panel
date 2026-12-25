@@ -19,7 +19,7 @@ public final class PanelOptionsHelperTest {
         testDefaultOptions();
         testOptionsParsingAndClamping();
         testDpToPxMath();
-        testAnimatorMath();
+        testUpdateOptionsNormalization();
         testOptionNormalizationAndClamping();
         testContextMapGeneration();
         testContextJsonGeneration();
@@ -174,30 +174,30 @@ public final class PanelOptionsHelperTest {
         check("invalid density pxToDp -> 0.0dp", PanelOptionsHelper.pxToDp(64, 0.0f) == 0.0f);
     }
 
-    private static void testAnimatorMath() {
-        // Interpolation from 0 to 64
-        check("fraction 0.0 -> from", PanelOptionsHelper.interpolateBlurRadius(0, 64, 0.0f) == 0);
-        check("fraction 0.5 -> midpoint 32", PanelOptionsHelper.interpolateBlurRadius(0, 64, 0.5f) == 32);
-        check("fraction 1.0 -> to", PanelOptionsHelper.interpolateBlurRadius(0, 64, 1.0f) == 64);
-        check("fraction 0.25 -> 16", PanelOptionsHelper.interpolateBlurRadius(0, 64, 0.25f) == 16);
-        check("fraction 0.75 -> 48", PanelOptionsHelper.interpolateBlurRadius(0, 64, 0.75f) == 48);
+    private static void testUpdateOptionsNormalization() {
+        PanelOptionsHelper.Options options = new PanelOptionsHelper.Options();
+        options.blurRadiusDp = 32.0f;
+        options.dimAmount = 0.0f;
 
-        // Clamping fraction out of bounds
-        check("fraction < 0.0 clamped to from", PanelOptionsHelper.interpolateBlurRadius(0, 64, -0.5f) == 0);
-        check("fraction > 1.0 clamped to to", PanelOptionsHelper.interpolateBlurRadius(0, 64, 1.5f) == 64);
-        check("NaN fraction clamped to from", PanelOptionsHelper.interpolateBlurRadius(0, 64, Float.NaN) == 0);
+        // Apply update with unnormalized/out-of-range values
+        String updateJson = "{"
+                + "\"blurRadiusDp\": -10.0,"
+                + "\"blurInMs\": -50,"
+                + "\"blurOutMs\": -20,"
+                + "\"dimAmount\": 1.8,"
+                + "\"statusBarAppearance\": \"LIGHT\","
+                + "\"navigationBarAppearance\": \"DARK\","
+                + "\"softInputMode\": \"ADJUSTPAN\""
+                + "}";
+        PanelOptionsHelper.updateOptions(options, updateJson);
 
-        // Reverse direction from 64 to 0
-        check("reverse fraction 0.5 -> 32", PanelOptionsHelper.interpolateBlurRadius(64, 0, 0.5f) == 32);
-        check("reverse fraction 1.0 -> 0", PanelOptionsHelper.interpolateBlurRadius(64, 0, 1.0f) == 0);
-
-        // calculateAnimationFraction
-        check("elapsed 0 / 300 -> 0.0", PanelOptionsHelper.calculateAnimationFraction(0, 300) == 0.0f);
-        check("elapsed 150 / 300 -> 0.5", Math.abs(PanelOptionsHelper.calculateAnimationFraction(150, 300) - 0.5f) < 0.001f);
-        check("elapsed 300 / 300 -> 1.0", PanelOptionsHelper.calculateAnimationFraction(300, 300) == 1.0f);
-        check("elapsed 450 / 300 clamped -> 1.0", PanelOptionsHelper.calculateAnimationFraction(450, 300) == 1.0f);
-        check("elapsed < 0 clamped -> 0.0", PanelOptionsHelper.calculateAnimationFraction(-50, 300) == 0.0f);
-        check("duration <= 0 -> 1.0 immediately", PanelOptionsHelper.calculateAnimationFraction(10, 0) == 1.0f);
+        check("updateOptions clamped blurRadiusDp to 0", options.blurRadiusDp == 0.0f);
+        check("updateOptions clamped blurInMs to 0", options.blurInMs == 0);
+        check("updateOptions clamped blurOutMs to 0", options.blurOutMs == 0);
+        check("updateOptions clamped dimAmount to 1.0", options.dimAmount == 1.0f);
+        check("updateOptions normalized statusBarAppearance to light", "light".equals(options.statusBarAppearance));
+        check("updateOptions normalized navigationBarAppearance to dark", "dark".equals(options.navigationBarAppearance));
+        check("updateOptions normalized softInputMode to adjustPan", "adjustPan".equals(options.softInputMode));
     }
 
     private static void testOptionNormalizationAndClamping() {

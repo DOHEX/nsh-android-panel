@@ -5,8 +5,11 @@ use nsh_android_panel::{
 };
 use nsh_core::{JsonValue, fake::Fake};
 
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
 #[test]
 fn blur_state_transitions_on_open_and_close() {
+    let _lock = TEST_LOCK.lock().unwrap();
     let fake = Arc::new(FakePanelHost::default());
     fake.install();
 
@@ -42,6 +45,7 @@ fn blur_state_transitions_on_open_and_close() {
 
 #[test]
 fn runtime_set_blur_and_unblur() {
+    let _lock = TEST_LOCK.lock().unwrap();
     let fake = Arc::new(FakePanelHost::default());
     fake.install();
 
@@ -90,6 +94,7 @@ fn runtime_set_blur_and_unblur() {
 
 #[test]
 fn blur_change_listeners_and_stop_disposal() {
+    let _lock = TEST_LOCK.lock().unwrap();
     let fake = Arc::new(FakePanelHost::default());
     fake.install();
 
@@ -125,6 +130,7 @@ fn blur_change_listeners_and_stop_disposal() {
 
 #[test]
 fn system_policy_toggle_adapts_current_panel_blur() {
+    let _lock = TEST_LOCK.lock().unwrap();
     let fake = Arc::new(FakePanelHost::default());
     fake.install();
 

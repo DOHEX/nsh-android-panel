@@ -8,7 +8,7 @@ Transparent overlay panel Activity with cross-window blur for [Native Shell (NSH
 
 ## Overview & Architecture
 
-`nsh-android-panel` provides an out-of-the-process-dialog, full-fidelity transparent overlay Activity for Android NSH apps with zero Java code and zero Gradle configuration. It allows downstream apps to present bottom sheets, quick command palettes, contextual detail overlays, and floating tools with native hardware-accelerated cross-window blur behind the panel window.
+`nsh-android-panel` provides an out-of-process, full-fidelity transparent overlay Activity for Android NSH apps with zero Java code and zero Gradle configuration. It allows downstream apps to present bottom sheets, quick command palettes, contextual detail overlays, and floating tools with native hardware-accelerated cross-window blur behind the panel window.
 
 ### Architecture Decisions (ADRs)
 
@@ -180,7 +180,7 @@ function MainApp() {
 
 In pure Rust NSH applications (`nsh.json` with `"rust": "."`), interact directly with `Panel`:
 
-```rust
+```rust,no_run
 use nsh_android_panel::{Panel, PanelOptions, OpenMainAppOptions};
 use nsh_core::JsonValue;
 

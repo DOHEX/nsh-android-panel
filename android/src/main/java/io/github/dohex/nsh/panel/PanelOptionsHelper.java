@@ -37,9 +37,6 @@ public final class PanelOptionsHelper {
     /** Android platform action for sharing content. */
     public static final String ACTION_SEND = "android.intent.action.SEND";
 
-    /** Android platform action for viewing data. */
-    public static final String ACTION_VIEW = "android.intent.action.VIEW";
-
     /** Android platform standard main launch action. */
     public static final String ACTION_MAIN = "android.intent.action.MAIN";
 
@@ -123,34 +120,6 @@ public final class PanelOptionsHelper {
         return px / density;
     }
 
-    /**
-     * Interpolates blur radius between fromPx and toPx given a normalized animation fraction (0.0..1.0).
-     */
-    public static int interpolateBlurRadius(int fromPx, int toPx, float fraction) {
-        if (Float.isNaN(fraction) || fraction <= 0.0f) {
-            return fromPx;
-        }
-        if (fraction >= 1.0f) {
-            return toPx;
-        }
-        return Math.round(fromPx + (toPx - fromPx) * fraction);
-    }
-
-    /**
-     * Calculates the normalized progress fraction (0.0..1.0) of an animation given elapsed and duration ms.
-     */
-    public static float calculateAnimationFraction(long elapsedMs, long durationMs) {
-        if (durationMs <= 0) {
-            return 1.0f;
-        }
-        if (elapsedMs <= 0) {
-            return 0.0f;
-        }
-        if (elapsedMs >= durationMs) {
-            return 1.0f;
-        }
-        return (float) elapsedMs / (float) durationMs;
-    }
 
     /**
      * Normalizes bar appearance string to "auto", "light", or "dark".
@@ -285,25 +254,25 @@ public final class PanelOptionsHelper {
             current.blur = (Boolean) map.get("blur");
         }
         if (map.containsKey("blurRadiusDp") && map.get("blurRadiusDp") instanceof Number) {
-            current.blurRadiusDp = ((Number) map.get("blurRadiusDp")).floatValue();
+            current.blurRadiusDp = clampBlurRadius(((Number) map.get("blurRadiusDp")).floatValue());
         }
         if (map.containsKey("blurInMs") && map.get("blurInMs") instanceof Number) {
-            current.blurInMs = ((Number) map.get("blurInMs")).intValue();
+            current.blurInMs = clampDuration(((Number) map.get("blurInMs")).intValue());
         }
         if (map.containsKey("blurOutMs") && map.get("blurOutMs") instanceof Number) {
-            current.blurOutMs = ((Number) map.get("blurOutMs")).intValue();
+            current.blurOutMs = clampDuration(((Number) map.get("blurOutMs")).intValue());
         }
         if (map.containsKey("dimAmount") && map.get("dimAmount") instanceof Number) {
             current.dimAmount = clampDimAmount(((Number) map.get("dimAmount")).floatValue());
         }
         if (map.containsKey("statusBarAppearance") && map.get("statusBarAppearance") instanceof String) {
-            current.statusBarAppearance = (String) map.get("statusBarAppearance");
+            current.statusBarAppearance = normalizeBarAppearance((String) map.get("statusBarAppearance"));
         }
         if (map.containsKey("navigationBarAppearance") && map.get("navigationBarAppearance") instanceof String) {
-            current.navigationBarAppearance = (String) map.get("navigationBarAppearance");
+            current.navigationBarAppearance = normalizeBarAppearance((String) map.get("navigationBarAppearance"));
         }
         if (map.containsKey("softInputMode") && map.get("softInputMode") instanceof String) {
-            current.softInputMode = (String) map.get("softInputMode");
+            current.softInputMode = normalizeSoftInputMode((String) map.get("softInputMode"));
         }
         if (map.containsKey("showWhenLocked") && map.get("showWhenLocked") instanceof Boolean) {
             current.showWhenLocked = (Boolean) map.get("showWhenLocked");
@@ -397,9 +366,9 @@ public final class PanelOptionsHelper {
     }
 
     /**
-     * Provider interface abstracting extra lookup for pure JDK extraction.
+     * Accessor interface abstracting extra lookup for pure JDK extraction.
      */
-    public interface ExtraProvider {
+    public interface ExtraAccessor {
         Object getExtra(String key);
         boolean hasExtra(String key);
     }
@@ -426,7 +395,7 @@ public final class PanelOptionsHelper {
     /**
      * Lightweight pure-JDK representation of a launch contract Intent.
      */
-    public static final class ContractIntent implements ExtraProvider {
+    public static final class ContractIntent implements ExtraAccessor {
         private String action;
         private final Map<String, Object> extras = new LinkedHashMap<>();
 
@@ -534,16 +503,16 @@ public final class PanelOptionsHelper {
     }
 
     /**
-     * Creates an {@link ExtraProvider} backed by a Map.
+     * Creates an {@link ExtraAccessor} backed by a Map.
      */
-    public static ExtraProvider fromMap(final Map<String, ?> map) {
+    public static ExtraAccessor fromMap(final Map<String, ?> map) {
         if (map == null) {
-            return new ExtraProvider() {
+            return new ExtraAccessor() {
                 @Override public Object getExtra(String key) { return null; }
                 @Override public boolean hasExtra(String key) { return false; }
             };
         }
-        return new ExtraProvider() {
+        return new ExtraAccessor() {
             @Override public Object getExtra(String key) { return map.get(key); }
             @Override public boolean hasExtra(String key) { return map.containsKey(key); }
         };
@@ -564,9 +533,9 @@ public final class PanelOptionsHelper {
     }
 
     /**
-     * Safely extracts the Intent payload from an {@link ExtraProvider}.
+     * Safely extracts the Intent payload from an {@link ExtraAccessor}.
      */
-    public static ExtractedPayload extractPayload(String action, ExtraProvider extras, Object optionsParams) {
+    public static ExtractedPayload extractPayload(String action, ExtraAccessor extras, Object optionsParams) {
         if (extras == null) {
             extras = fromMap(null);
         }
