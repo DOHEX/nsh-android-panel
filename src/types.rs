@@ -101,7 +101,7 @@ impl PanelSource {
             "external" => Self::External,
             "notification" => Self::Notification,
             "tile" => Self::Tile,
-            "share" => Self::Share,
+            "share" | "send" => Self::Share,
             "processText" => Self::ProcessText,
             "alias" => Self::Alias,
             _ => Self::App,

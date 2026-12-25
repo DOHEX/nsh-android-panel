@@ -164,3 +164,38 @@ fn panel_error_unavailable_code_matches_platform_constant() {
     assert_eq!(failed.code(), None);
     assert_eq!(failed.message(), "something broke");
 }
+
+#[test]
+fn parse_context_attributes_external_sources_and_intent_metadata() {
+    for (source_str, expected_variant) in [
+        ("processText", PanelSource::ProcessText),
+        ("share", PanelSource::Share),
+        ("send", PanelSource::Share),
+        ("alias", PanelSource::Alias),
+        ("external", PanelSource::External),
+        ("notification", PanelSource::Notification),
+        ("tile", PanelSource::Tile),
+        ("app", PanelSource::App),
+    ] {
+        let raw = JsonValue::from_iter([(
+            NSH_PANEL_KEY,
+            JsonValue::from_iter([
+                ("id", JsonValue::from("session-test")),
+                ("source", JsonValue::from(source_str)),
+                (
+                    "action",
+                    JsonValue::from("android.intent.action.PROCESS_TEXT"),
+                ),
+                ("text", JsonValue::from("highlighted text")),
+            ]),
+        )]);
+
+        let parsed = Panel::parse_context(Some(raw)).expect("valid context");
+        assert_eq!(parsed.source, expected_variant);
+        assert_eq!(
+            parsed.action.as_deref(),
+            Some("android.intent.action.PROCESS_TEXT")
+        );
+        assert_eq!(parsed.text.as_deref(), Some("highlighted text"));
+    }
+}

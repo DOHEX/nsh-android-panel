@@ -60,6 +60,7 @@ javac --release 11 -d "$UNIT_TEST_DIR" \
     "$ANDROID_DIR/src/main/java/io/github/dohex/nsh/panel/PanelOptionsHelper.java" \
     "$ANDROID_DIR/tests/io/github/dohex/nsh/panel/PanelSessionRegistryTest.java" \
     "$ANDROID_DIR/tests/io/github/dohex/nsh/panel/PanelOptionsHelperTest.java" \
+    "$ANDROID_DIR/tests/io/github/dohex/nsh/panel/PanelExternalIntentTest.java" \
     "$ANDROID_DIR/tests/io/github/dohex/nsh/panel/RunAllTests.java"
 
 java -cp "$UNIT_TEST_DIR" io.github.dohex.nsh.panel.RunAllTests
