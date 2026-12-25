@@ -18,6 +18,9 @@ public final class PanelOptionsHelperTest {
     public static void main(String[] args) {
         testDefaultOptions();
         testOptionsParsingAndClamping();
+        testDpToPxMath();
+        testAnimatorMath();
+        testOptionNormalizationAndClamping();
         testContextMapGeneration();
         testContextJsonGeneration();
         testJsonRoundTrip();
@@ -139,5 +142,92 @@ public final class PanelOptionsHelperTest {
         check("num value preserved", ((Number) parsedMap.get("num")).intValue() == 42);
         check("bool value preserved", Boolean.TRUE.equals(parsedMap.get("bool")));
         check("nil value is null", parsedMap.get("nil") == null);
+    }
+
+    private static void testDpToPxMath() {
+        // Density 1.0 (mdpi): 32dp -> 32px
+        check("1.0 density 32dp -> 32px", PanelOptionsHelper.dpToPx(32.0f, 1.0f) == 32);
+        // Density 2.0 (xhdpi): 32dp -> 64px
+        check("2.0 density 32dp -> 64px", PanelOptionsHelper.dpToPx(32.0f, 2.0f) == 64);
+        // Density 2.625 (xxhdpi-ish): 32dp -> 84px (32 * 2.625 = 84.0)
+        check("2.625 density 32dp -> 84px", PanelOptionsHelper.dpToPx(32.0f, 2.625f) == 84);
+        // Density 3.0 (xxhdpi): 32dp -> 96px
+        check("3.0 density 32dp -> 96px", PanelOptionsHelper.dpToPx(32.0f, 3.0f) == 96);
+        // Density 3.5: 10dp -> 35px
+        check("3.5 density 10dp -> 35px", PanelOptionsHelper.dpToPx(10.0f, 3.5f) == 35);
+        // Rounding: 10.4 * 2.0 = 20.8 -> 21px
+        check("rounding up 10.4 * 2.0 -> 21px", PanelOptionsHelper.dpToPx(10.4f, 2.0f) == 21);
+        // Zero dp -> 0px
+        check("0 dp -> 0px", PanelOptionsHelper.dpToPx(0.0f, 2.0f) == 0);
+        // Negative dp -> clamped to 0px
+        check("negative dp clamped to 0px", PanelOptionsHelper.dpToPx(-16.0f, 2.0f) == 0);
+        // NaN dp -> clamped to 0px
+        check("NaN dp clamped to 0px", PanelOptionsHelper.dpToPx(Float.NaN, 2.0f) == 0);
+        // Zero or negative density -> 0px
+        check("0 density -> 0px", PanelOptionsHelper.dpToPx(32.0f, 0.0f) == 0);
+        check("negative density -> 0px", PanelOptionsHelper.dpToPx(32.0f, -1.0f) == 0);
+
+        // Reverse pxToDp
+        check("64px at 2.0 density -> 32.0dp", Math.abs(PanelOptionsHelper.pxToDp(64, 2.0f) - 32.0f) < 0.001f);
+        check("0px at 2.0 density -> 0.0dp", PanelOptionsHelper.pxToDp(0, 2.0f) == 0.0f);
+        check("negative px -> 0.0dp", PanelOptionsHelper.pxToDp(-10, 2.0f) == 0.0f);
+        check("invalid density pxToDp -> 0.0dp", PanelOptionsHelper.pxToDp(64, 0.0f) == 0.0f);
+    }
+
+    private static void testAnimatorMath() {
+        // Interpolation from 0 to 64
+        check("fraction 0.0 -> from", PanelOptionsHelper.interpolateBlurRadius(0, 64, 0.0f) == 0);
+        check("fraction 0.5 -> midpoint 32", PanelOptionsHelper.interpolateBlurRadius(0, 64, 0.5f) == 32);
+        check("fraction 1.0 -> to", PanelOptionsHelper.interpolateBlurRadius(0, 64, 1.0f) == 64);
+        check("fraction 0.25 -> 16", PanelOptionsHelper.interpolateBlurRadius(0, 64, 0.25f) == 16);
+        check("fraction 0.75 -> 48", PanelOptionsHelper.interpolateBlurRadius(0, 64, 0.75f) == 48);
+
+        // Clamping fraction out of bounds
+        check("fraction < 0.0 clamped to from", PanelOptionsHelper.interpolateBlurRadius(0, 64, -0.5f) == 0);
+        check("fraction > 1.0 clamped to to", PanelOptionsHelper.interpolateBlurRadius(0, 64, 1.5f) == 64);
+        check("NaN fraction clamped to from", PanelOptionsHelper.interpolateBlurRadius(0, 64, Float.NaN) == 0);
+
+        // Reverse direction from 64 to 0
+        check("reverse fraction 0.5 -> 32", PanelOptionsHelper.interpolateBlurRadius(64, 0, 0.5f) == 32);
+        check("reverse fraction 1.0 -> 0", PanelOptionsHelper.interpolateBlurRadius(64, 0, 1.0f) == 0);
+
+        // calculateAnimationFraction
+        check("elapsed 0 / 300 -> 0.0", PanelOptionsHelper.calculateAnimationFraction(0, 300) == 0.0f);
+        check("elapsed 150 / 300 -> 0.5", Math.abs(PanelOptionsHelper.calculateAnimationFraction(150, 300) - 0.5f) < 0.001f);
+        check("elapsed 300 / 300 -> 1.0", PanelOptionsHelper.calculateAnimationFraction(300, 300) == 1.0f);
+        check("elapsed 450 / 300 clamped -> 1.0", PanelOptionsHelper.calculateAnimationFraction(450, 300) == 1.0f);
+        check("elapsed < 0 clamped -> 0.0", PanelOptionsHelper.calculateAnimationFraction(-50, 300) == 0.0f);
+        check("duration <= 0 -> 1.0 immediately", PanelOptionsHelper.calculateAnimationFraction(10, 0) == 1.0f);
+    }
+
+    private static void testOptionNormalizationAndClamping() {
+        // Blur radius clamping
+        check("positive radius preserved", PanelOptionsHelper.clampBlurRadius(40.0f) == 40.0f);
+        check("negative radius clamped to 0", PanelOptionsHelper.clampBlurRadius(-5.0f) == 0.0f);
+        check("NaN radius clamped to 0", PanelOptionsHelper.clampBlurRadius(Float.NaN) == 0.0f);
+
+        // Duration clamping
+        check("positive duration preserved", PanelOptionsHelper.clampDuration(300) == 300);
+        check("negative duration clamped to 0", PanelOptionsHelper.clampDuration(-100) == 0);
+
+        // Dim amount clamping
+        check("dim amount in range", PanelOptionsHelper.clampDimAmount(0.5f) == 0.5f);
+        check("dim amount negative clamped to 0.0", PanelOptionsHelper.clampDimAmount(-0.2f) == 0.0f);
+        check("dim amount > 1 clamped to 1.0", PanelOptionsHelper.clampDimAmount(1.2f) == 1.0f);
+        check("dim amount NaN clamped to 0.0", PanelOptionsHelper.clampDimAmount(Float.NaN) == 0.0f);
+
+        // Bar appearance normalization
+        check("light appearance normalized", "light".equals(PanelOptionsHelper.normalizeBarAppearance("light")));
+        check("dark appearance normalized", "dark".equals(PanelOptionsHelper.normalizeBarAppearance("dark")));
+        check("auto appearance normalized", "auto".equals(PanelOptionsHelper.normalizeBarAppearance("auto")));
+        check("unknown appearance falls back to auto", "auto".equals(PanelOptionsHelper.normalizeBarAppearance("transparent")));
+        check("null appearance falls back to auto", "auto".equals(PanelOptionsHelper.normalizeBarAppearance(null)));
+
+        // Soft input mode normalization
+        check("adjustResize normalized", "adjustResize".equals(PanelOptionsHelper.normalizeSoftInputMode("adjustResize")));
+        check("adjustPan normalized", "adjustPan".equals(PanelOptionsHelper.normalizeSoftInputMode("adjustPan")));
+        check("adjustNothing normalized", "adjustNothing".equals(PanelOptionsHelper.normalizeSoftInputMode("adjustNothing")));
+        check("unknown soft input mode falls back to adjustResize", "adjustResize".equals(PanelOptionsHelper.normalizeSoftInputMode("stateAlwaysHidden")));
+        check("null soft input mode falls back to adjustResize", "adjustResize".equals(PanelOptionsHelper.normalizeSoftInputMode(null)));
     }
 }
