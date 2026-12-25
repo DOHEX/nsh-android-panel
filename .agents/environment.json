@@ -1,0 +1,3 @@
+{
+  "install": "sed -i '/case \\$- in/,/esac/d' ~/.bashrc 2>/dev/null || true; if ! command -v mise >/dev/null 2>&1 && [ ! -x \"$HOME/.local/bin/mise\" ]; then curl -fsSL https://mise.run | sh; fi; export PATH=\"$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH\"; grep -qxF 'export PATH=\"$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH\"' ~/.bashrc || echo 'export PATH=\"$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH\"' >> ~/.bashrc; mise trust -a && mise install -y"
+}

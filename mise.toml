@@ -1,0 +1,8 @@
+# Tools pinned for local development and CI (jdx/mise-action).
+# Rust is read from rust-toolchain.toml via idiomatic_version_file_enable_tools.
+[settings]
+idiomatic_version_file_enable_tools = ["rust"]
+
+[tools]
+# Pinned to the same minor release as nsh-core in Cargo.toml.
+"github:longbridge/nsh" = "0.11.0"

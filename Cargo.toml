@@ -1,0 +1,28 @@
+[package]
+name = "nsh-android-panel"
+description = "Transparent overlay panel Activity with cross-window blur for Native Shell (NSH) Android apps, as an nshm."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "Apache-2.0"
+repository = "https://github.com/DOHEX/nsh-android-panel"
+readme = "README.md"
+keywords = ["nshm", "nsh", "android", "panel", "blur"]
+categories = ["gui", "os::android-apis"]
+include = [
+    "/src/**/*.rs",
+    "/README.md",
+    "/LICENSE",
+]
+
+[dependencies]
+nsh-core = "0.11"
+
+[dev-dependencies]
+nsh-core = { version = "0.11", features = ["declarations"] }
+nsh-engine = { version = "0.11", default-features = false }
+nsh-testing = { version = "0.11", default-features = false }
+
+[package.metadata.docs.rs]
+all-features = true
+targets = ["x86_64-unknown-linux-gnu"]
