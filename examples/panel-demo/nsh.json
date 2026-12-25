@@ -1,0 +1,15 @@
+{
+  "name": "Panel Demo",
+  "id": "io.github.dohex.nsh.panel.demo",
+  "dependencies": {
+    "nsh-android-panel": {
+      "path": "../../"
+    }
+  },
+  "android": {
+    "application": [
+      "<activity-alias android:name=\"${applicationId}.TextSelectionPanel\" android:targetActivity=\"io.github.dohex.nsh.panel.PanelActivity\" android:exported=\"true\"><intent-filter><action android:name=\"android.intent.action.PROCESS_TEXT\" /><category android:name=\"android.intent.category.DEFAULT\" /><data android:mimeType=\"text/plain\" /></intent-filter></activity-alias>",
+      "<activity-alias android:name=\"${applicationId}.SharePanel\" android:targetActivity=\"io.github.dohex.nsh.panel.PanelActivity\" android:exported=\"true\"><intent-filter><action android:name=\"android.intent.action.SEND\" /><category android:name=\"android.intent.category.DEFAULT\" /><data android:mimeType=\"text/plain\" /></intent-filter></activity-alias>"
+    ]
+  }
+}
