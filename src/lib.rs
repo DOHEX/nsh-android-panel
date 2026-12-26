@@ -1,6 +1,8 @@
 #![doc = include_str!("../README.md")]
 #![warn(missing_docs)]
 
+#[cfg(any(target_os = "android", test))]
+mod android;
 mod context;
 mod fake;
 mod host;

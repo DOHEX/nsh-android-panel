@@ -54,8 +54,10 @@ pub trait PanelHost: Send + Sync {
 }
 
 /// Default non-Android **Panel Host** fallback when no platform adapter or fake host is installed.
+#[cfg(not(target_os = "android"))]
 struct UnsupportedHost;
 
+#[cfg(not(target_os = "android"))]
 impl PanelHost for UnsupportedHost {
     fn is_supported(&self) -> bool {
         false
@@ -97,12 +99,23 @@ pub fn set_host(host: Option<Arc<dyn PanelHost>>) {
     *HOST.write().unwrap_or_else(|e| e.into_inner()) = host;
 }
 
-/// Returns the active [`PanelHost`], falling back to [`UnsupportedHost`] when none is installed.
+/// Returns the active [`PanelHost`], falling back to the platform adapter or [`UnsupportedHost`]
+/// when none is installed.
 pub(crate) fn current_host() -> Arc<dyn PanelHost> {
     HOST.read()
         .unwrap_or_else(|e| e.into_inner())
         .clone()
-        .unwrap_or_else(|| Arc::new(UnsupportedHost))
+        .unwrap_or_else(default_host)
+}
+
+#[cfg(target_os = "android")]
+fn default_host() -> Arc<dyn PanelHost> {
+    crate::android::host()
+}
+
+#[cfg(not(target_os = "android"))]
+fn default_host() -> Arc<dyn PanelHost> {
+    Arc::new(UnsupportedHost)
 }
 
 /// Kinds of events broadcast through the process-wide event hub.

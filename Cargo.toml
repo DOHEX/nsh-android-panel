@@ -11,17 +11,30 @@ keywords = ["nshm", "nsh", "android", "panel", "blur"]
 categories = ["gui", "os::android-apis"]
 include = [
     "/src/**/*.rs",
+    "/android/prebuilt/nsh-android-panel.aar",
+    "/android/src/**/*",
+    "/android/stubs/**/*",
+    "/android/test/**/*",
+    "/android/build.sh",
     "/README.md",
     "/LICENSE",
 ]
 
 [dependencies]
 nsh-core = "0.11"
+serde_json = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+ndk-context = "0.1.1"
+nsh-platform-android = { version = "0.11", default-features = false }
 
 [dev-dependencies]
 nsh-core = { version = "0.11", features = ["declarations"] }
 nsh-engine = { version = "0.11", default-features = false }
 nsh-testing = { version = "0.11", default-features = false }
+
+[package.metadata.nsh.android]
+libraries = ["android/prebuilt/nsh-android-panel.aar"]
 
 [package.metadata.docs.rs]
 all-features = true
