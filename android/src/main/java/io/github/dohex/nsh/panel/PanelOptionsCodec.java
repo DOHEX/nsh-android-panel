@@ -14,7 +14,13 @@ final class PanelOptionsCodec {
     static final String EXTRA_PARAMS_JSON = "io.github.dohex.nsh.panel.extra.PARAMS_JSON";
     static final String EXTRA_OPTIONS_JSON = "io.github.dohex.nsh.panel.extra.OPTIONS_JSON";
 
+    static final String ACTION_PROCESS_TEXT = "android.intent.action.PROCESS_TEXT";
+    static final String ACTION_SEND = "android.intent.action.SEND";
+
     static final String DEFAULT_SOURCE = "inApp";
+    static final String SOURCE_EXTERNAL = "external";
+    static final String SOURCE_PROCESS_TEXT = "processText";
+    static final String SOURCE_SHARE = "share";
     static final String DEFAULT_DEV_SERVER_URL = "ws://127.0.0.1:8790/ws";
     static final String PANEL_NAMESPACE_KEY = "nshPanel";
     static final String HOST_EVENT_PANEL_CONTEXT = "nshPanel:context";
@@ -25,7 +31,10 @@ final class PanelOptionsCodec {
     static final int DEFAULT_BLUR_OUT_MS = 200;
     static final float DEFAULT_DIM_AMOUNT = 0.0f;
     static final String DEFAULT_BAR_APPEARANCE = "auto";
-    static final String DEFAULT_SOFT_INPUT_MODE = "adjustResize";
+    static final String SOFT_INPUT_ADJUST_RESIZE = "adjustResize";
+    static final String SOFT_INPUT_ADJUST_PAN = "adjustPan";
+    static final String SOFT_INPUT_ADJUST_NOTHING = "adjustNothing";
+    static final String DEFAULT_SOFT_INPUT_MODE = SOFT_INPUT_ADJUST_RESIZE;
     static final boolean DEFAULT_SHOW_WHEN_LOCKED = false;
     static final boolean DEFAULT_CLOSE_ON_STOP = false;
     static final boolean DEFAULT_SYSTEM_TRANSITION = false;
@@ -72,7 +81,7 @@ final class PanelOptionsCodec {
             this.dimAmount = clampUnit(dimAmount);
             this.statusBarAppearance = nonBlankOrDefault(statusBarAppearance, DEFAULT_BAR_APPEARANCE);
             this.navigationBarAppearance = nonBlankOrDefault(navigationBarAppearance, DEFAULT_BAR_APPEARANCE);
-            this.softInputMode = nonBlankOrDefault(softInputMode, DEFAULT_SOFT_INPUT_MODE);
+            this.softInputMode = normalizeSoftInputMode(softInputMode);
             this.showWhenLocked = showWhenLocked;
             this.closeOnStop = closeOnStop;
             this.systemTransition = systemTransition;
@@ -100,18 +109,43 @@ final class PanelOptionsCodec {
         final String source;
         final boolean hasParams;
         final Object params;
+        final String action;
+        final String text;
+        final String subject;
         final Options options;
 
-        LaunchPayload(String source, boolean hasParams, Object params, Options options) {
+        LaunchPayload(
+                String source,
+                boolean hasParams,
+                Object params,
+                String action,
+                String text,
+                String subject,
+                Options options) {
             this.source = nonBlankOrDefault(source, DEFAULT_SOURCE);
             this.hasParams = hasParams;
             this.params = params;
+            this.action = nonBlankOrNull(action);
+            this.text = nonEmptyOrNull(text);
+            this.subject = nonEmptyOrNull(subject);
             this.options = options != null ? options : Options.defaults();
         }
     }
 
     static LaunchPayload decodeLaunch(String sourceExtra, String paramsJsonExtra, String optionsJsonExtra) {
-        String source = nonBlankOrDefault(sourceExtra, DEFAULT_SOURCE);
+        return decodeLaunch(sourceExtra, paramsJsonExtra, optionsJsonExtra, null, null, null, null);
+    }
+
+    static LaunchPayload decodeLaunch(
+            String sourceExtra,
+            String paramsJsonExtra,
+            String optionsJsonExtra,
+            String intentAction,
+            String processTextExtra,
+            String textExtra,
+            String subjectExtra) {
+        String action = nonBlankOrNull(intentAction);
+        String source = resolveSource(sourceExtra, action);
         boolean hasParams = false;
         Object params = null;
         if (paramsJsonExtra != null && !paramsJsonExtra.trim().isEmpty()) {
@@ -123,8 +157,13 @@ final class PanelOptionsCodec {
                 params = null;
             }
         }
+        String text = nonEmptyOrNull(processTextExtra);
+        if (text == null) {
+            text = nonEmptyOrNull(textExtra);
+        }
+        String subject = nonEmptyOrNull(subjectExtra);
         Options options = decodeOptionsJson(optionsJsonExtra);
-        return new LaunchPayload(source, hasParams, params, options);
+        return new LaunchPayload(source, hasParams, params, action, text, subject, options);
     }
 
     static String encodeOptionsJson(Options options) {
@@ -185,6 +224,15 @@ final class PanelOptionsCodec {
         if (payload.hasParams) {
             ns.put("params", payload.params);
         }
+        if (payload.action != null) {
+            ns.put("action", payload.action);
+        }
+        if (payload.text != null) {
+            ns.put("text", payload.text);
+        }
+        if (payload.subject != null) {
+            ns.put("subject", payload.subject);
+        }
         Map<String, Object> root = new LinkedHashMap<>();
         root.put(PANEL_NAMESPACE_KEY, ns);
         return root;
@@ -219,6 +267,37 @@ final class PanelOptionsCodec {
     private static String nonBlankOrDefault(String value, String fallback) {
         String trimmed = nonBlankOrNull(value);
         return trimmed != null ? trimmed : fallback;
+    }
+
+    private static String normalizeSoftInputMode(String value) {
+        String mode = nonBlankOrDefault(value, DEFAULT_SOFT_INPUT_MODE);
+        if (SOFT_INPUT_ADJUST_PAN.equals(mode)
+                || SOFT_INPUT_ADJUST_NOTHING.equals(mode)
+                || SOFT_INPUT_ADJUST_RESIZE.equals(mode)) {
+            return mode;
+        }
+        return DEFAULT_SOFT_INPUT_MODE;
+    }
+
+    private static String resolveSource(String sourceExtra, String action) {
+        String explicit = nonBlankOrNull(sourceExtra);
+        if (explicit != null) {
+            return explicit;
+        }
+        if (ACTION_PROCESS_TEXT.equals(action)) {
+            return SOURCE_PROCESS_TEXT;
+        }
+        if (ACTION_SEND.equals(action)) {
+            return SOURCE_SHARE;
+        }
+        if (action != null) {
+            return SOURCE_EXTERNAL;
+        }
+        return DEFAULT_SOURCE;
+    }
+
+    private static String nonEmptyOrNull(String value) {
+        return value != null && !value.isEmpty() ? value : null;
     }
 
     private static String nonBlankOrNull(String value) {

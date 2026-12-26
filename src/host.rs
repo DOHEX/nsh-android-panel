@@ -270,11 +270,11 @@ impl PanelEventHub {
         self.subscribers.retain(|sub| sub.id != id);
     }
 
-    fn targets_for(&self, kind: EventKind) -> Vec<SubscriberTarget> {
+    fn targets_for(&self, kind: EventKind) -> Vec<(u64, SubscriberTarget)> {
         self.subscribers
             .iter()
             .filter(|sub| sub.kind == kind)
-            .map(|sub| sub.target.clone())
+            .map(|sub| (sub.id, sub.target.clone()))
             .collect()
     }
 
@@ -326,6 +326,54 @@ pub(crate) fn unsubscribe(id: u64) {
     hub().unsubscribe(id);
 }
 
+/// Delivers **Main App Handoff** `payloads` to active subscribers, or buffers any undelivered
+/// items (at the front when `requeue_front` is `true`, otherwise at the back).
+///
+/// Closed queue targets that reject delivery are pruned immediately so a dead subscription cannot
+/// block fallback buffering, and the loop re-checks the subscriber list to avoid missing a
+/// subscriber registered concurrently during teardown.
+fn deliver_handoffs_or_buffer(mut pending: Vec<JsonValue>, requeue_front: bool) {
+    while !pending.is_empty() {
+        let targets = {
+            let mut h = hub();
+            let targets = h.targets_for(EventKind::MainAppHandoff);
+            if targets.is_empty() {
+                if requeue_front {
+                    h.requeue_handoffs_front(pending);
+                } else {
+                    for params in pending {
+                        h.queue_handoff(params);
+                    }
+                }
+                return;
+            }
+            targets
+        };
+        let mut undelivered = Vec::new();
+        let mut dead_ids = Vec::new();
+        for params in pending {
+            let mut delivered = false;
+            for (id, target) in &targets {
+                if target.deliver(PanelEvent::MainAppHandoff(params.clone())) {
+                    delivered = true;
+                } else if !dead_ids.contains(id) {
+                    dead_ids.push(*id);
+                }
+            }
+            if !delivered {
+                undelivered.push(params);
+            }
+        }
+        if !dead_ids.is_empty() {
+            let mut h = hub();
+            for id in dead_ids {
+                h.unsubscribe(id);
+            }
+        }
+        pending = undelivered;
+    }
+}
+
 /// Returns undelivered **Main App Handoff** payloads to the front of the cold-start queue,
 /// preserving FIFO ordering when a subscriber drops or hot-reloads before draining them.
 pub(crate) fn requeue_handoffs(events: impl IntoIterator<Item = PanelEvent>) {
@@ -336,30 +384,25 @@ pub(crate) fn requeue_handoffs(events: impl IntoIterator<Item = PanelEvent>) {
             _ => None,
         })
         .collect();
-    if payloads.is_empty() {
-        return;
-    }
-    let targets = {
-        let mut h = hub();
-        let targets = h.targets_for(EventKind::MainAppHandoff);
-        if targets.is_empty() {
-            h.requeue_handoffs_front(payloads);
-            return;
-        }
-        targets
-    };
-    for params in payloads {
-        for target in &targets {
-            target.deliver(PanelEvent::MainAppHandoff(params.clone()));
-        }
+    if !payloads.is_empty() {
+        deliver_handoffs_or_buffer(payloads, true);
     }
 }
 
 fn dispatch_event(event: PanelEvent) {
     let kind = event.kind();
     let targets = hub().targets_for(kind);
-    for target in targets {
-        target.deliver(event.clone());
+    let mut dead_ids = Vec::new();
+    for (id, target) in targets {
+        if !target.deliver(event.clone()) {
+            dead_ids.push(id);
+        }
+    }
+    if !dead_ids.is_empty() {
+        let mut h = hub();
+        for id in dead_ids {
+            h.unsubscribe(id);
+        }
     }
 }
 
@@ -375,18 +418,7 @@ pub(crate) fn dispatch_blur_change(enabled: bool) {
 
 /// Delivers a **Main App Handoff** payload to active subscribers, or buffers it for cold start.
 pub(crate) fn dispatch_main_app_handoff(params: JsonValue) {
-    let targets = {
-        let mut h = hub();
-        let targets = h.targets_for(EventKind::MainAppHandoff);
-        if targets.is_empty() {
-            h.queue_handoff(params);
-            return;
-        }
-        targets
-    };
-    for target in targets {
-        target.deliver(PanelEvent::MainAppHandoff(params.clone()));
-    }
+    deliver_handoffs_or_buffer(vec![params], false);
 }
 
 // --- Rust listener registration ---------------------------------------------
@@ -510,5 +542,40 @@ mod tests {
         assert_eq!(hits.get(), 1);
         fake.reset();
         set_host(None);
+    }
+
+    #[test]
+    fn handoff_buffers_when_only_closed_queue_remains() {
+        let _guard = test_lock();
+        reset_events();
+
+        let closed_queue = EventQueue::new();
+        closed_queue.close();
+        let stale_sub = subscribe_queue(EventKind::MainAppHandoff, closed_queue);
+
+        let payload = JsonValue::from_iter([("route", JsonValue::from("deferred"))]);
+        dispatch_main_app_handoff(payload.clone());
+        requeue_handoffs([PanelEvent::MainAppHandoff(JsonValue::from_iter([(
+            "route",
+            JsonValue::from("earlier"),
+        )]))]);
+
+        unsubscribe(stale_sub);
+
+        let fresh_queue = EventQueue::new();
+        let fresh_sub = subscribe_queue(EventKind::MainAppHandoff, fresh_queue.clone());
+        let drained = fresh_queue.close();
+        assert_eq!(
+            drained,
+            vec![
+                PanelEvent::MainAppHandoff(JsonValue::from_iter([(
+                    "route",
+                    JsonValue::from("earlier"),
+                )])),
+                PanelEvent::MainAppHandoff(payload),
+            ]
+        );
+        unsubscribe(fresh_sub);
+        reset_events();
     }
 }
