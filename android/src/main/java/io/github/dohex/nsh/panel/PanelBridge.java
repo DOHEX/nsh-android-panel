@@ -40,8 +40,7 @@ public final class PanelBridge {
             context.startActivity(intent);
             return null;
         } catch (Throwable t) {
-            String message = t.getMessage();
-            return message != null && !message.isEmpty() ? message : t.getClass().getSimpleName();
+            return errorMessage(t);
         }
     }
 
@@ -50,12 +49,7 @@ public final class PanelBridge {
      * closes the active session in the registry.
      */
     public static boolean close(Activity presentingActivity) {
-        PanelActivity target;
-        if (presentingActivity instanceof PanelActivity) {
-            target = (PanelActivity) presentingActivity;
-        } else {
-            target = PanelActivity.registry().active();
-        }
+        PanelActivity target = resolvePanel(presentingActivity);
         if (target == null) {
             return false;
         }
@@ -82,18 +76,27 @@ public final class PanelBridge {
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
             context.startActivity(launchIntent);
             if (closePanel) {
-                PanelActivity target = context instanceof PanelActivity
-                        ? (PanelActivity) context
-                        : PanelActivity.registry().active();
+                PanelActivity target = resolvePanel(context);
                 if (target != null) {
                     target.finishPanel();
                 }
             }
             return null;
         } catch (Throwable t) {
-            String message = t.getMessage();
-            return message != null && !message.isEmpty() ? message : t.getClass().getSimpleName();
+            return errorMessage(t);
         }
+    }
+
+    private static PanelActivity resolvePanel(Context context) {
+        if (context instanceof PanelActivity) {
+            return (PanelActivity) context;
+        }
+        return PanelActivity.registry().active();
+    }
+
+    private static String errorMessage(Throwable t) {
+        String message = t.getMessage();
+        return message != null && !message.isEmpty() ? message : t.getClass().getSimpleName();
     }
 
     /** Returns the active {@code panelId}, or {@code null} when no session is live. */

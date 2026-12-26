@@ -31,7 +31,10 @@ final class PanelOptionsCodec {
     static final int DEFAULT_BLUR_OUT_MS = 200;
     static final float DEFAULT_DIM_AMOUNT = 0.0f;
     static final String DEFAULT_BAR_APPEARANCE = "auto";
-    static final String DEFAULT_SOFT_INPUT_MODE = "adjustResize";
+    static final String SOFT_INPUT_ADJUST_RESIZE = "adjustResize";
+    static final String SOFT_INPUT_ADJUST_PAN = "adjustPan";
+    static final String SOFT_INPUT_ADJUST_NOTHING = "adjustNothing";
+    static final String DEFAULT_SOFT_INPUT_MODE = SOFT_INPUT_ADJUST_RESIZE;
     static final boolean DEFAULT_SHOW_WHEN_LOCKED = false;
     static final boolean DEFAULT_CLOSE_ON_STOP = false;
     static final boolean DEFAULT_SYSTEM_TRANSITION = false;
@@ -110,10 +113,6 @@ final class PanelOptionsCodec {
         final String text;
         final String subject;
         final Options options;
-
-        LaunchPayload(String source, boolean hasParams, Object params, Options options) {
-            this(source, hasParams, params, null, null, null, options);
-        }
 
         LaunchPayload(
                 String source,
@@ -272,7 +271,9 @@ final class PanelOptionsCodec {
 
     private static String normalizeSoftInputMode(String value) {
         String mode = nonBlankOrDefault(value, DEFAULT_SOFT_INPUT_MODE);
-        if ("adjustPan".equals(mode) || "adjustNothing".equals(mode) || DEFAULT_SOFT_INPUT_MODE.equals(mode)) {
+        if (SOFT_INPUT_ADJUST_PAN.equals(mode)
+                || SOFT_INPUT_ADJUST_NOTHING.equals(mode)
+                || SOFT_INPUT_ADJUST_RESIZE.equals(mode)) {
             return mode;
         }
         return DEFAULT_SOFT_INPUT_MODE;

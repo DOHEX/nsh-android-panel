@@ -143,17 +143,19 @@ public final class PanelActivity extends Activity {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
                 window.setDimAmount(0.0f);
             }
-            window.setSoftInputMode(resolveSoftInputModeFlag(currentOptions.softInputMode));
+            window.setSoftInputMode(
+                    (window.getAttributes().softInputMode & ~WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
+                            | resolveSoftInputModeFlag(currentOptions.softInputMode));
         }
         applyShowWhenLocked(currentOptions.showWhenLocked);
     }
 
     @SuppressWarnings("deprecation")
     private static int resolveSoftInputModeFlag(String mode) {
-        if ("adjustPan".equals(mode)) {
+        if (PanelOptionsCodec.SOFT_INPUT_ADJUST_PAN.equals(mode)) {
             return WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN;
         }
-        if ("adjustNothing".equals(mode)) {
+        if (PanelOptionsCodec.SOFT_INPUT_ADJUST_NOTHING.equals(mode)) {
             return WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
         }
         return WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;

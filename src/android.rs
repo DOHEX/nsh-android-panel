@@ -232,33 +232,16 @@ mod platform {
         Ok(global)
     }
 
-    fn call_open_with_context(
+    fn call_nullable_string_method(
         env: &mut JNIEnv<'_>,
-        context: &JObject<'_>,
-        params_json: Option<&str>,
-        options_json: &str,
+        method: (&str, &str),
+        args: &[JValue<'_, '_>],
     ) -> PanelResult {
         let result = (|| -> nsh::jni::errors::Result<Option<String>> {
             let class = bridge_class(env)?;
             let class_ref: &JClass<'_> = class.as_obj().into();
-            let source = env.new_string(PanelSource::InApp.as_str())?;
-            let params_obj = match params_json {
-                Some(raw) => JObject::from(env.new_string(raw)?),
-                None => JObject::null(),
-            };
-            let options = env.new_string(options_json)?;
             let returned = env
-                .call_static_method(
-                    class_ref,
-                    JNI_METHOD_OPEN.0,
-                    JNI_METHOD_OPEN.1,
-                    &[
-                        JValue::Object(context),
-                        JValue::Object(&source),
-                        JValue::Object(&params_obj),
-                        JValue::Object(&options),
-                    ],
-                )?
+                .call_static_method(class_ref, method.0, method.1, args)?
                 .l()?;
             if returned.is_null() {
                 return Ok(None);
@@ -270,8 +253,39 @@ mod platform {
         match result {
             Ok(None) => Ok(()),
             Ok(Some(message)) => Err(PanelError::Host(message)),
-            Err(err) => Err(PanelError::Host(format!("JNI open failed: {err}"))),
+            Err(err) => Err(PanelError::Host(format!("JNI {} failed: {err}", method.0))),
         }
+    }
+
+    fn call_open_with_context(
+        env: &mut JNIEnv<'_>,
+        context: &JObject<'_>,
+        params_json: Option<&str>,
+        options_json: &str,
+    ) -> PanelResult {
+        let source = env
+            .new_string(PanelSource::InApp.as_str())
+            .map_err(|err| PanelError::Host(format!("JNI open failed: {err}")))?;
+        let params_obj = match params_json {
+            Some(raw) => JObject::from(
+                env.new_string(raw)
+                    .map_err(|err| PanelError::Host(format!("JNI open failed: {err}")))?,
+            ),
+            None => JObject::null(),
+        };
+        let options = env
+            .new_string(options_json)
+            .map_err(|err| PanelError::Host(format!("JNI open failed: {err}")))?;
+        call_nullable_string_method(
+            env,
+            JNI_METHOD_OPEN,
+            &[
+                JValue::Object(context),
+                JValue::Object(&source),
+                JValue::Object(&params_obj),
+                JValue::Object(&options),
+            ],
+        )
     }
 
     fn with_bridge_env(
@@ -320,29 +334,11 @@ mod platform {
         context: &JObject<'_>,
         close_panel: bool,
     ) -> PanelResult {
-        let result = (|| -> nsh::jni::errors::Result<Option<String>> {
-            let class = bridge_class(env)?;
-            let class_ref: &JClass<'_> = class.as_obj().into();
-            let returned = env
-                .call_static_method(
-                    class_ref,
-                    JNI_METHOD_OPEN_MAIN_APP.0,
-                    JNI_METHOD_OPEN_MAIN_APP.1,
-                    &[JValue::Object(context), JValue::Bool(u8::from(close_panel))],
-                )?
-                .l()?;
-            if returned.is_null() {
-                return Ok(None);
-            }
-            let message = JString::from(returned);
-            Ok(Some(env.get_string(&message)?.into()))
-        })();
-
-        match result {
-            Ok(None) => Ok(()),
-            Ok(Some(message)) => Err(PanelError::Host(message)),
-            Err(err) => Err(PanelError::Host(format!("JNI openMainApp failed: {err}"))),
-        }
+        call_nullable_string_method(
+            env,
+            JNI_METHOD_OPEN_MAIN_APP,
+            &[JValue::Object(context), JValue::Bool(u8::from(close_panel))],
+        )
     }
 
     fn open_main_app_with_context(
@@ -450,6 +446,19 @@ mod platform {
         }
     }
 
+    fn read_panel_context_args(
+        env: &mut JNIEnv<'_>,
+        panel_id: &JString<'_>,
+        context_json: &JString<'_>,
+    ) -> Option<(String, String)> {
+        if panel_id.is_null() || context_json.is_null() {
+            return None;
+        }
+        let id = env.get_string(panel_id).ok().map(String::from)?;
+        let json = env.get_string(context_json).ok().map(String::from)?;
+        Some((id, json))
+    }
+
     /// Receives `PanelBridge.nativeOnSessionStarted(panelId, contextJson)`.
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_io_github_dohex_nsh_panel_PanelBridge_nativeOnSessionStarted(
@@ -458,13 +467,9 @@ mod platform {
         panel_id: JString<'_>,
         context_json: JString<'_>,
     ) {
-        if panel_id.is_null() || context_json.is_null() {
-            return;
-        }
-        let Ok(panel_id) = env.get_string(&panel_id).map(String::from) else {
-            return;
-        };
-        let Ok(context_json) = env.get_string(&context_json).map(String::from) else {
+        let Some((panel_id, context_json)) =
+            read_panel_context_args(&mut env, &panel_id, &context_json)
+        else {
             return;
         };
         session_store()
@@ -480,13 +485,9 @@ mod platform {
         panel_id: JString<'_>,
         context_json: JString<'_>,
     ) {
-        if panel_id.is_null() || context_json.is_null() {
-            return;
-        }
-        let Ok(panel_id) = env.get_string(&panel_id).map(String::from) else {
-            return;
-        };
-        let Ok(context_json) = env.get_string(&context_json).map(String::from) else {
+        let Some((panel_id, context_json)) =
+            read_panel_context_args(&mut env, &panel_id, &context_json)
+        else {
             return;
         };
         let updated_params = session_store()

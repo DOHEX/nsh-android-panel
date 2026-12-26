@@ -25,6 +25,47 @@ fn json_obj(entries: impl IntoIterator<Item = (&'static str, JsonValue)>) -> Jso
     JsonValue::from_iter(entries)
 }
 
+fn append_log(sig: Signal<String>, value: &JsonValue) {
+    sig.update(|log| {
+        if !log.is_empty() {
+            log.push('|');
+        }
+        log.push_str(&value.to_string());
+    });
+}
+
+fn fmt_params(params: Option<JsonValue>) -> SharedString {
+    params
+        .map_or_else(|| "none".to_owned(), |p| p.to_string())
+        .into()
+}
+
+fn handoff_button(
+    id: &'static str,
+    label: &'static str,
+    key: &'static str,
+    value: &'static str,
+    close_panel: bool,
+    panel_open: Option<Signal<bool>>,
+) -> impl IntoElement {
+    view()
+        .test_id(id)
+        .on_press(move || {
+            spawn(async move {
+                Panel::open_main_app(OpenMainAppOptions {
+                    params: Some(json_obj([(key, JsonValue::from(value))])),
+                    close_panel,
+                })
+                .await
+                .unwrap();
+                if let Some(open) = panel_open {
+                    open.set(Panel::current().is_some());
+                }
+            });
+        })
+        .child(text(label))
+}
+
 #[component]
 fn RelaunchApp() -> impl IntoElement {
     let observed_id = signal(SharedString::from("none"));
@@ -36,23 +77,14 @@ fn RelaunchApp() -> impl IntoElement {
     let event_log = signal(String::new());
 
     let stop_params = Panel::on_params_change(move |params| {
-        event_log.update(|log| {
-            if !log.is_empty() {
-                log.push('|');
-            }
-            log.push_str(&params.to_string());
-        });
+        append_log(event_log, &params);
         if let Some(ctx) = Panel::current() {
             observed_id.set(ctx.id.into());
             observed_source.set(ctx.source.as_str().to_owned().into());
             observed_action.set(ctx.action.unwrap_or_else(|| "none".to_owned()).into());
             observed_text.set(ctx.text.unwrap_or_else(|| "none".to_owned()).into());
             observed_subject.set(ctx.subject.unwrap_or_else(|| "none".to_owned()).into());
-            observed_params.set(
-                ctx.params
-                    .map_or_else(|| "none".to_owned(), |p| p.to_string())
-                    .into(),
-            );
+            observed_params.set(fmt_params(ctx.params));
         }
     });
     cleanup(move || drop(stop_params));
@@ -80,11 +112,7 @@ fn RelaunchApp() -> impl IntoElement {
                         if let Some(ctx) = Panel::current() {
                             observed_id.set(ctx.id.into());
                             observed_source.set(ctx.source.as_str().to_owned().into());
-                            observed_params.set(
-                                ctx.params
-                                    .map_or_else(|| "none".to_owned(), |p| p.to_string())
-                                    .into(),
-                            );
+                            observed_params.set(fmt_params(ctx.params));
                         }
                     });
                 })
@@ -216,81 +244,44 @@ fn HandoffFlowApp() -> impl IntoElement {
                 })
                 .child(text("NoParams")),
         )
-        .child(
-            view()
-                .test_id("handoff-cold-1")
-                .on_press(move || {
-                    spawn(async move {
-                        Panel::open_main_app(OpenMainAppOptions {
-                            params: Some(json_obj([("route", JsonValue::from("inbox"))])),
-                            close_panel: true,
-                        })
-                        .await
-                        .unwrap();
-                        panel_open.set(Panel::current().is_some());
-                    });
-                })
-                .child(text("Cold1")),
-        )
-        .child(
-            view()
-                .test_id("handoff-cold-2")
-                .on_press(move || {
-                    spawn(async move {
-                        Panel::open_main_app(OpenMainAppOptions {
-                            params: Some(json_obj([("route", JsonValue::from("settings"))])),
-                            close_panel: true,
-                        })
-                        .await
-                        .unwrap();
-                        panel_open.set(Panel::current().is_some());
-                    });
-                })
-                .child(text("Cold2")),
-        )
-        .child(
-            view()
-                .test_id("handoff-warm-keep")
-                .on_press(move || {
-                    spawn(async move {
-                        Panel::open_main_app(OpenMainAppOptions {
-                            params: Some(json_obj([("route", JsonValue::from("detail"))])),
-                            close_panel: false,
-                        })
-                        .await
-                        .unwrap();
-                        panel_open.set(Panel::current().is_some());
-                    });
-                })
-                .child(text("WarmKeep")),
-        )
-        .child(
-            view()
-                .test_id("handoff-warm-close")
-                .on_press(move || {
-                    spawn(async move {
-                        Panel::open_main_app(OpenMainAppOptions {
-                            params: Some(json_obj([("route", JsonValue::from("summary"))])),
-                            close_panel: true,
-                        })
-                        .await
-                        .unwrap();
-                        panel_open.set(Panel::current().is_some());
-                    });
-                })
-                .child(text("WarmClose")),
-        )
+        .child(handoff_button(
+            "handoff-cold-1",
+            "Cold1",
+            "route",
+            "inbox",
+            true,
+            Some(panel_open),
+        ))
+        .child(handoff_button(
+            "handoff-cold-2",
+            "Cold2",
+            "route",
+            "settings",
+            true,
+            Some(panel_open),
+        ))
+        .child(handoff_button(
+            "handoff-warm-keep",
+            "WarmKeep",
+            "route",
+            "detail",
+            false,
+            Some(panel_open),
+        ))
+        .child(handoff_button(
+            "handoff-warm-close",
+            "WarmClose",
+            "route",
+            "summary",
+            true,
+            Some(panel_open),
+        ))
         .child(
             view()
                 .test_id("register-primary")
                 .on_press(move || {
                     let stop = Panel::on_main_app_handoff(move |params| {
-                        primary.update(|log| {
-                            if !log.is_empty() {
-                                log.push('|');
-                            }
-                            log.push_str(&params.to_string());
-                        });
+                        append_log(primary, &params);
                     });
                     stop_primary.replace(Some(stop));
                 })
@@ -301,12 +292,7 @@ fn HandoffFlowApp() -> impl IntoElement {
                 .test_id("register-secondary")
                 .on_press(move || {
                     let stop = Panel::on_main_app_handoff(move |params| {
-                        secondary.update(|log| {
-                            if !log.is_empty() {
-                                log.push('|');
-                            }
-                            log.push_str(&params.to_string());
-                        });
+                        append_log(secondary, &params);
                     });
                     stop_secondary.replace(Some(stop));
                 })
@@ -375,20 +361,10 @@ struct CleanupSignals {
 fn ScopedSubscriber() -> impl IntoElement {
     let signals = use_context::<CleanupSignals>().expect("cleanup signals provided");
     let stop_params = Panel::on_params_change(move |params| {
-        signals.child_params.update(|log| {
-            if !log.is_empty() {
-                log.push('|');
-            }
-            log.push_str(&params.to_string());
-        });
+        append_log(signals.child_params, &params);
     });
     let stop_handoff = Panel::on_main_app_handoff(move |params| {
-        signals.child_handoffs.update(|log| {
-            if !log.is_empty() {
-                log.push('|');
-            }
-            log.push_str(&params.to_string());
-        });
+        append_log(signals.child_handoffs, &params);
     });
     let held = stored(Some((stop_params, stop_handoff)));
     cleanup(move || {
@@ -411,20 +387,10 @@ fn CleanupApp() -> impl IntoElement {
     });
 
     let manual_stop_params = stored(Some(Panel::on_params_change(move |params| {
-        manual_params.update(|log| {
-            if !log.is_empty() {
-                log.push('|');
-            }
-            log.push_str(&params.to_string());
-        });
+        append_log(manual_params, &params);
     })));
     let manual_stop_handoff = stored(Some(Panel::on_main_app_handoff(move |params| {
-        manual_handoffs.update(|log| {
-            if !log.is_empty() {
-                log.push('|');
-            }
-            log.push_str(&params.to_string());
-        });
+        append_log(manual_handoffs, &params);
     })));
     cleanup(move || {
         manual_stop_params.replace(None);
@@ -465,51 +431,30 @@ fn CleanupApp() -> impl IntoElement {
                 .on_press(move || mounted.set(true))
                 .child(text("Remount")),
         )
-        .child(
-            view()
-                .test_id("handoff-a")
-                .on_press(move || {
-                    spawn(async move {
-                        Panel::open_main_app(OpenMainAppOptions {
-                            params: Some(json_obj([("h", JsonValue::from("a"))])),
-                            close_panel: false,
-                        })
-                        .await
-                        .unwrap();
-                    });
-                })
-                .child(text("HandoffA")),
-        )
-        .child(
-            view()
-                .test_id("handoff-b")
-                .on_press(move || {
-                    spawn(async move {
-                        Panel::open_main_app(OpenMainAppOptions {
-                            params: Some(json_obj([("h", JsonValue::from("b"))])),
-                            close_panel: false,
-                        })
-                        .await
-                        .unwrap();
-                    });
-                })
-                .child(text("HandoffB")),
-        )
-        .child(
-            view()
-                .test_id("handoff-c")
-                .on_press(move || {
-                    spawn(async move {
-                        Panel::open_main_app(OpenMainAppOptions {
-                            params: Some(json_obj([("h", JsonValue::from("c"))])),
-                            close_panel: false,
-                        })
-                        .await
-                        .unwrap();
-                    });
-                })
-                .child(text("HandoffC")),
-        )
+        .child(handoff_button(
+            "handoff-a",
+            "HandoffA",
+            "h",
+            "a",
+            false,
+            None,
+        ))
+        .child(handoff_button(
+            "handoff-b",
+            "HandoffB",
+            "h",
+            "b",
+            false,
+            None,
+        ))
+        .child(handoff_button(
+            "handoff-c",
+            "HandoffC",
+            "h",
+            "c",
+            false,
+            None,
+        ))
 }
 
 #[test]
