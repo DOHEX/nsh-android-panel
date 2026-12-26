@@ -3,6 +3,7 @@ package io.github.dohex.nsh.panel;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.util.Log;
 
 /**
@@ -62,6 +63,39 @@ public final class PanelBridge {
         return true;
     }
 
+    /**
+     * Launches the app's primary Activity via {@link PackageManager#getLaunchIntentForPackage} and
+     * optionally closes the active {@link PanelActivity}, returning {@code null} on success or an
+     * error message on failure.
+     */
+    public static String openMainApp(Context context, boolean closePanel) {
+        if (context == null) {
+            return "no Android Context available to launch main Activity";
+        }
+        try {
+            PackageManager pm = context.getPackageManager();
+            String packageName = context.getPackageName();
+            Intent launchIntent = pm != null ? pm.getLaunchIntentForPackage(packageName) : null;
+            if (launchIntent == null) {
+                return "no launch Intent found for package " + packageName;
+            }
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            context.startActivity(launchIntent);
+            if (closePanel) {
+                PanelActivity target = context instanceof PanelActivity
+                        ? (PanelActivity) context
+                        : PanelActivity.registry().active();
+                if (target != null) {
+                    target.finishPanel();
+                }
+            }
+            return null;
+        } catch (Throwable t) {
+            String message = t.getMessage();
+            return message != null && !message.isEmpty() ? message : t.getClass().getSimpleName();
+        }
+    }
+
     /** Returns the active {@code panelId}, or {@code null} when no session is live. */
     public static String activePanelId() {
         return PanelActivity.registry().activePanelId();
@@ -75,6 +109,14 @@ public final class PanelBridge {
         }
     }
 
+    static void notifyParamsChanged(String panelId, String contextJson) {
+        try {
+            nativeOnParamsChanged(panelId, contextJson);
+        } catch (UnsatisfiedLinkError e) {
+            Log.w(TAG, "nativeOnParamsChanged unavailable: " + e.getMessage());
+        }
+    }
+
     static void notifySessionDestroyed(String panelId) {
         try {
             nativeOnSessionDestroyed(panelId);
@@ -84,6 +126,8 @@ public final class PanelBridge {
     }
 
     static native void nativeOnSessionStarted(String panelId, String contextJson);
+
+    static native void nativeOnParamsChanged(String panelId, String contextJson);
 
     static native void nativeOnSessionDestroyed(String panelId);
 }

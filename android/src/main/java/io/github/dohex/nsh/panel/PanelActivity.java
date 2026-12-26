@@ -5,8 +5,11 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.Window;
+import android.view.WindowManager;
 
 import com.longbridge.nsh.NshView;
 
@@ -28,6 +31,8 @@ public final class PanelActivity extends Activity {
 
     private String panelId;
     private NshView view;
+    private PanelOptionsCodec.Options currentOptions = PanelOptionsCodec.Options.defaults();
+    private boolean blurEnabled = false;
 
     /** Created by Android from the merged manifest. */
     public PanelActivity() {}
@@ -40,24 +45,16 @@ public final class PanelActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        Intent intent = getIntent();
-        String source = intent != null ? intent.getStringExtra(PanelOptionsCodec.EXTRA_SOURCE) : null;
-        String paramsJson = intent != null ? intent.getStringExtra(PanelOptionsCodec.EXTRA_PARAMS_JSON) : null;
-        String optionsJson = intent != null ? intent.getStringExtra(PanelOptionsCodec.EXTRA_OPTIONS_JSON) : null;
-        PanelOptionsCodec.LaunchPayload launch = PanelOptionsCodec.decodeLaunch(source, paramsJson, optionsJson);
+        PanelOptionsCodec.LaunchPayload launch = decodeIntent(getIntent());
 
         panelId = REGISTRY.register(this);
+        applyRuntimeOptions(launch.options);
 
         view = new NshView(this);
         view.setBackgroundColor(Color.TRANSPARENT);
 
-        Map<String, Object> hostParams = PanelOptionsCodec.buildHostParams(panelId, launch, false);
-        if (!view.setParams(hostParams)) {
-            Log.w(TAG, "NshView.setParams returned false for " + panelId);
-        }
-        if (!view.send(PanelOptionsCodec.HOST_EVENT_PANEL_CONTEXT, hostParams)) {
-            Log.w(TAG, "NshView.send returned false for " + panelId);
-        }
+        Map<String, Object> hostParams = PanelOptionsCodec.buildHostParams(panelId, launch, blurEnabled);
+        deliverContext(hostParams);
         PanelBridge.notifySessionStarted(panelId, PanelOptionsCodec.stringifyJson(hostParams));
 
         setContentView(view);
@@ -73,12 +70,31 @@ public final class PanelActivity extends Activity {
                 }
                 break;
             case DEV_SERVER:
-                String url = PanelOptionsCodec.resolveDevServerUrl(launch.options.devServerUrl);
+                String url = PanelOptionsCodec.resolveDevServerUrl(currentOptions.devServerUrl);
                 if (!view.connectDevServer(url)) {
                     Log.w(TAG, "NshView.connectDevServer returned false for " + url);
                 }
                 break;
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent == null) {
+            return;
+        }
+        setIntent(intent);
+
+        PanelOptionsCodec.LaunchPayload launch = decodeIntent(intent);
+        if (panelId == null) {
+            panelId = REGISTRY.register(this);
+        }
+        applyRuntimeOptions(launch.options);
+
+        Map<String, Object> hostParams = PanelOptionsCodec.buildHostParams(panelId, launch, blurEnabled);
+        deliverContext(hostParams);
+        PanelBridge.notifyParamsChanged(panelId, PanelOptionsCodec.stringifyJson(hostParams));
     }
 
     @Override
@@ -102,6 +118,100 @@ public final class PanelActivity extends Activity {
                 finish();
             }
         });
+    }
+
+    private void deliverContext(Map<String, Object> hostParams) {
+        if (view == null) {
+            return;
+        }
+        if (!view.setParams(hostParams)) {
+            Log.w(TAG, "NshView.setParams returned false for " + panelId);
+        }
+        if (!view.send(PanelOptionsCodec.HOST_EVENT_PANEL_CONTEXT, hostParams)) {
+            Log.w(TAG, "NshView.send returned false for " + panelId);
+        }
+    }
+
+    private void applyRuntimeOptions(PanelOptionsCodec.Options options) {
+        currentOptions = options != null ? options : PanelOptionsCodec.Options.defaults();
+        Window window = getWindow();
+        if (window != null) {
+            if (currentOptions.dimAmount > 0.0f) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                window.setDimAmount(currentOptions.dimAmount);
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                window.setDimAmount(0.0f);
+            }
+            window.setSoftInputMode(resolveSoftInputModeFlag(currentOptions.softInputMode));
+        }
+        applyShowWhenLocked(currentOptions.showWhenLocked);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static int resolveSoftInputModeFlag(String mode) {
+        if ("adjustPan".equals(mode)) {
+            return WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN;
+        }
+        if ("adjustNothing".equals(mode)) {
+            return WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
+        }
+        return WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
+    }
+
+    private void applyShowWhenLocked(boolean show) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(show);
+        } else {
+            applyLegacyShowWhenLocked(show);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyLegacyShowWhenLocked(boolean show) {
+        Window window = getWindow();
+        if (window == null) {
+            return;
+        }
+        if (show) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+        }
+    }
+
+    private static PanelOptionsCodec.LaunchPayload decodeIntent(Intent intent) {
+        if (intent == null) {
+            return PanelOptionsCodec.decodeLaunch(null, null, null, null, null, null, null);
+        }
+        String source = safeStringExtra(intent, PanelOptionsCodec.EXTRA_SOURCE);
+        String paramsJson = safeStringExtra(intent, PanelOptionsCodec.EXTRA_PARAMS_JSON);
+        String optionsJson = safeStringExtra(intent, PanelOptionsCodec.EXTRA_OPTIONS_JSON);
+        String action = intent.getAction();
+        String processText = safeCharSequenceExtra(intent, Intent.EXTRA_PROCESS_TEXT);
+        String text = safeCharSequenceExtra(intent, Intent.EXTRA_TEXT);
+        String subject = safeCharSequenceExtra(intent, Intent.EXTRA_SUBJECT);
+        return PanelOptionsCodec.decodeLaunch(
+                source, paramsJson, optionsJson, action, processText, text, subject);
+    }
+
+    private static String safeStringExtra(Intent intent, String key) {
+        try {
+            return intent.getStringExtra(key);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Ignoring unreadable string extra " + key + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    private static String safeCharSequenceExtra(Intent intent, String key) {
+        try {
+            CharSequence value = intent.getCharSequenceExtra(key);
+            return value != null ? value.toString() : null;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Ignoring unreadable text extra " + key + ": " + e.getMessage());
+            return null;
+        }
     }
 
     private boolean isRustApp() {

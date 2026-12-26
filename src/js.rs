@@ -509,4 +509,110 @@ mod tests {
         fake.reset();
         host::set_host(None);
     }
+
+    #[test]
+    fn js_on_params_change_disposes_on_stop_and_vm_close_without_leaks() {
+        let _guard = host::test_lock();
+        let fake = FakePanelHost::new();
+        fake.install_as_host();
+        fake.reset();
+
+        let js_host = TestJsHost::default();
+        let cx = CallCx::new(&js_host);
+
+        // Explicit Stop unregisters the listener and its channel subscription.
+        let sys_a = System::default();
+        let cb_a =
+            Callback::<JsonValue>::from_js(JsIn::new(&js_host, JsRaw([0, 0]))).expect("callback");
+        let stop_a = PanelModule::on_params_change(cb_a, sys_a.clone(), cx)
+            .into_js(&js_host)
+            .expect("convert Stop to JS");
+        let vm_a = sys_a.locals.get::<JsListeners>();
+        assert_eq!(
+            vm_a.channel(EventKind::ParamsChange).entries.borrow().len(),
+            1
+        );
+        assert!(vm_a.channel(EventKind::ParamsChange).sub_id.get().is_some());
+
+        js_host.call_fn(stop_a.into_raw());
+        assert!(
+            vm_a.channel(EventKind::ParamsChange)
+                .entries
+                .borrow()
+                .is_empty()
+        );
+        assert!(vm_a.channel(EventKind::ParamsChange).sub_id.get().is_none());
+
+        let queue_a = vm_a.queue.borrow().clone().expect("queue created");
+        host::dispatch_params_change(JsonValue::from_iter([("step", JsonValue::from(1))]));
+        assert!(queue_a.close().is_empty());
+        sys_a.locals.close_all();
+
+        // Closing a VM (e.g. TSX hot reload) clears listeners cleanly; fresh VM gets new events.
+        let sys_b = System::default();
+        let cb_b =
+            Callback::<JsonValue>::from_js(JsIn::new(&js_host, JsRaw([0, 0]))).expect("callback");
+        let _stop_b = PanelModule::on_params_change(cb_b, sys_b.clone(), cx);
+        let vm_b = sys_b.locals.get::<JsListeners>();
+        let queue_b = vm_b.queue.borrow().clone().expect("queue b");
+        sys_b.locals.close_all();
+        assert!(
+            vm_b.channel(EventKind::ParamsChange)
+                .entries
+                .borrow()
+                .is_empty()
+        );
+        assert!(vm_b.channel(EventKind::ParamsChange).sub_id.get().is_none());
+        host::dispatch_params_change(JsonValue::from_iter([("step", JsonValue::from(2))]));
+        assert!(queue_b.close().is_empty());
+
+        let sys_c = System::default();
+        let cb_c =
+            Callback::<JsonValue>::from_js(JsIn::new(&js_host, JsRaw([0, 0]))).expect("callback");
+        let _stop_c = PanelModule::on_params_change(cb_c, sys_c.clone(), cx);
+        let vm_c = sys_c.locals.get::<JsListeners>();
+        let expected = JsonValue::from_iter([("step", JsonValue::from(3))]);
+        host::dispatch_params_change(expected.clone());
+        let received = vm_c.queue.borrow().clone().expect("queue c").close();
+        assert_eq!(received, vec![PanelEvent::ParamsChange(expected)]);
+        sys_c.locals.close_all();
+
+        // Disposing the last handoff listener causes subsequent payloads to buffer again.
+        let sys_d = System::default();
+        let cb_d =
+            Callback::<JsonValue>::from_js(JsIn::new(&js_host, JsRaw([0, 0]))).expect("callback");
+        let stop_d = PanelModule::on_main_app_handoff(cb_d, sys_d.clone(), cx)
+            .into_js(&js_host)
+            .expect("convert handoff Stop");
+        js_host.call_fn(stop_d.into_raw());
+        let deferred = JsonValue::from_iter([("route", JsonValue::from("queued-after-stop"))]);
+        host::dispatch_main_app_handoff(deferred.clone());
+        let queue_d = sys_d
+            .locals
+            .get::<JsListeners>()
+            .queue
+            .borrow()
+            .clone()
+            .expect("queue d");
+        assert!(queue_d.close().is_empty());
+        sys_d.locals.close_all();
+
+        let sys_e = System::default();
+        let cb_e =
+            Callback::<JsonValue>::from_js(JsIn::new(&js_host, JsRaw([0, 0]))).expect("callback");
+        let _stop_e = PanelModule::on_main_app_handoff(cb_e, sys_e.clone(), cx);
+        let drained = sys_e
+            .locals
+            .get::<JsListeners>()
+            .queue
+            .borrow()
+            .clone()
+            .expect("queue e")
+            .close();
+        assert_eq!(drained, vec![PanelEvent::MainAppHandoff(deferred)]);
+        sys_e.locals.close_all();
+
+        fake.reset();
+        host::set_host(None);
+    }
 }

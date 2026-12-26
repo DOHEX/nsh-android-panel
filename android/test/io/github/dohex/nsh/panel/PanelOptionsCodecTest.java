@@ -19,6 +19,9 @@ public final class PanelOptionsCodecTest {
         testJsonEscapingAndUnicodeRoundTrip();
         testLaunchModePrecedence();
         testDevServerUrlResolution();
+        testExternalIntentExtraction();
+        testRelaunchContextClearsPriorExternalMetadata();
+        testSoftInputModeNormalization();
         System.out.println("PanelOptionsCodecTest: ok");
     }
 
@@ -206,6 +209,122 @@ public final class PanelOptionsCodecTest {
                 PanelOptionsCodec.DEFAULT_DEV_SERVER_URL.equals(PanelOptionsCodec.resolveDevServerUrl("   ")));
         check("configured url trimmed and preserved",
                 "ws://192.168.1.5:9000/ws".equals(PanelOptionsCodec.resolveDevServerUrl("  ws://192.168.1.5:9000/ws  ")));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void testExternalIntentExtraction() {
+        PanelOptionsCodec.LaunchPayload processText = PanelOptionsCodec.decodeLaunch(
+                null,
+                "{\"mode\":\"define\"}",
+                null,
+                PanelOptionsCodec.ACTION_PROCESS_TEXT,
+                "  hello world  ",
+                "ignored fallback text",
+                null);
+        check("ACTION_PROCESS_TEXT infers processText source",
+                PanelOptionsCodec.SOURCE_PROCESS_TEXT.equals(processText.source));
+        check("ACTION_PROCESS_TEXT stores action",
+                PanelOptionsCodec.ACTION_PROCESS_TEXT.equals(processText.action));
+        check("EXTRA_PROCESS_TEXT takes precedence and preserves whitespace",
+                "  hello world  ".equals(processText.text));
+        check("absent subject is null", processText.subject == null);
+
+        Map<String, Object> processHostParams =
+                PanelOptionsCodec.buildHostParams("panel-7", processText, false);
+        Map<String, Object> processNs =
+                (Map<String, Object>) processHostParams.get(PanelOptionsCodec.PANEL_NAMESPACE_KEY);
+        check("nshPanel includes action",
+                PanelOptionsCodec.ACTION_PROCESS_TEXT.equals(processNs.get("action")));
+        check("nshPanel includes text", "  hello world  ".equals(processNs.get("text")));
+        check("nshPanel omits absent subject", !processNs.containsKey("subject"));
+
+        PanelOptionsCodec.LaunchPayload send = PanelOptionsCodec.decodeLaunch(
+                null,
+                null,
+                null,
+                PanelOptionsCodec.ACTION_SEND,
+                "",
+                "Shared body",
+                "Shared subject");
+        check("ACTION_SEND infers share source", PanelOptionsCodec.SOURCE_SHARE.equals(send.source));
+        check("empty EXTRA_PROCESS_TEXT falls back to EXTRA_TEXT", "Shared body".equals(send.text));
+        check("EXTRA_SUBJECT preserved", "Shared subject".equals(send.subject));
+
+        Map<String, Object> sendHostParams = PanelOptionsCodec.buildHostParams("panel-8", send, true);
+        Map<String, Object> sendNs =
+                (Map<String, Object>) sendHostParams.get(PanelOptionsCodec.PANEL_NAMESPACE_KEY);
+        check("send nshPanel includes action", PanelOptionsCodec.ACTION_SEND.equals(sendNs.get("action")));
+        check("send nshPanel includes text", "Shared body".equals(sendNs.get("text")));
+        check("send nshPanel includes subject", "Shared subject".equals(sendNs.get("subject")));
+
+        PanelOptionsCodec.LaunchPayload explicitSource = PanelOptionsCodec.decodeLaunch(
+                "customTile",
+                null,
+                null,
+                PanelOptionsCodec.ACTION_SEND,
+                null,
+                "",
+                "");
+        check("explicit EXTRA_SOURCE overrides inferred source",
+                "customTile".equals(explicitSource.source));
+        check("empty text normalized to null", explicitSource.text == null);
+        check("empty subject normalized to null", explicitSource.subject == null);
+
+        PanelOptionsCodec.LaunchPayload unknownAction = PanelOptionsCodec.decodeLaunch(
+                null,
+                null,
+                null,
+                "com.example.OPEN_PANEL",
+                null,
+                null,
+                null);
+        check("unknown non-blank action infers external source",
+                PanelOptionsCodec.SOURCE_EXTERNAL.equals(unknownAction.source));
+        check("unknown action stored", "com.example.OPEN_PANEL".equals(unknownAction.action));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void testRelaunchContextClearsPriorExternalMetadata() {
+        PanelOptionsCodec.LaunchPayload external = PanelOptionsCodec.decodeLaunch(
+                null,
+                "{\"step\":1}",
+                null,
+                PanelOptionsCodec.ACTION_PROCESS_TEXT,
+                "selected",
+                null,
+                "note");
+        Map<String, Object> first = PanelOptionsCodec.buildHostParams("panel-1", external, true);
+        Map<String, Object> firstNs = (Map<String, Object>) first.get(PanelOptionsCodec.PANEL_NAMESPACE_KEY);
+        check("initial external launch has action", firstNs.containsKey("action"));
+        check("initial external launch has text", firstNs.containsKey("text"));
+        check("initial external launch has subject", firstNs.containsKey("subject"));
+
+        PanelOptionsCodec.LaunchPayload relaunch = PanelOptionsCodec.decodeLaunch(
+                "inApp",
+                "{\"step\":2}",
+                null);
+        Map<String, Object> second = PanelOptionsCodec.buildHostParams("panel-1", relaunch, true);
+        Map<String, Object> secondNs = (Map<String, Object>) second.get(PanelOptionsCodec.PANEL_NAMESPACE_KEY);
+        check("re-launch preserves panelId", "panel-1".equals(secondNs.get("id")));
+        check("re-launch switches source to inApp", "inApp".equals(secondNs.get("source")));
+        check("re-launch omits prior action", !secondNs.containsKey("action"));
+        check("re-launch omits prior text", !secondNs.containsKey("text"));
+        check("re-launch omits prior subject", !secondNs.containsKey("subject"));
+        Map<String, Object> secondParams = (Map<String, Object>) secondNs.get("params");
+        check("re-launch updates params", Long.valueOf(2L).equals(secondParams.get("step")));
+    }
+
+    private static void testSoftInputModeNormalization() {
+        PanelOptionsCodec.Options unknown = PanelOptionsCodec.decodeOptionsJson(
+                "{\"softInputMode\":\"bogusMode\"}");
+        check("unknown softInputMode defaults to adjustResize",
+                "adjustResize".equals(unknown.softInputMode));
+        PanelOptionsCodec.Options pan = PanelOptionsCodec.decodeOptionsJson(
+                "{\"softInputMode\":\"adjustPan\"}");
+        check("adjustPan preserved", "adjustPan".equals(pan.softInputMode));
+        PanelOptionsCodec.Options nothing = PanelOptionsCodec.decodeOptionsJson(
+                "{\"softInputMode\":\"adjustNothing\"}");
+        check("adjustNothing preserved", "adjustNothing".equals(nothing.softInputMode));
     }
 
     private static void check(String what, boolean ok) {

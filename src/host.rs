@@ -348,10 +348,18 @@ pub(crate) fn requeue_handoffs(events: impl IntoIterator<Item = PanelEvent>) {
         }
         targets
     };
+    let mut undelivered = Vec::new();
     for params in payloads {
+        let mut delivered = false;
         for target in &targets {
-            target.deliver(PanelEvent::MainAppHandoff(params.clone()));
+            delivered |= target.deliver(PanelEvent::MainAppHandoff(params.clone()));
         }
+        if !delivered {
+            undelivered.push(params);
+        }
+    }
+    if !undelivered.is_empty() {
+        hub().requeue_handoffs_front(undelivered);
     }
 }
 
@@ -384,8 +392,12 @@ pub(crate) fn dispatch_main_app_handoff(params: JsonValue) {
         }
         targets
     };
+    let mut delivered = false;
     for target in targets {
-        target.deliver(PanelEvent::MainAppHandoff(params.clone()));
+        delivered |= target.deliver(PanelEvent::MainAppHandoff(params.clone()));
+    }
+    if !delivered {
+        hub().queue_handoff(params);
     }
 }
 
@@ -510,5 +522,40 @@ mod tests {
         assert_eq!(hits.get(), 1);
         fake.reset();
         set_host(None);
+    }
+
+    #[test]
+    fn handoff_buffers_when_only_closed_queue_remains() {
+        let _guard = test_lock();
+        reset_events();
+
+        let closed_queue = EventQueue::new();
+        closed_queue.close();
+        let stale_sub = subscribe_queue(EventKind::MainAppHandoff, closed_queue);
+
+        let payload = JsonValue::from_iter([("route", JsonValue::from("deferred"))]);
+        dispatch_main_app_handoff(payload.clone());
+        requeue_handoffs([PanelEvent::MainAppHandoff(JsonValue::from_iter([(
+            "route",
+            JsonValue::from("earlier"),
+        )]))]);
+
+        unsubscribe(stale_sub);
+
+        let fresh_queue = EventQueue::new();
+        let fresh_sub = subscribe_queue(EventKind::MainAppHandoff, fresh_queue.clone());
+        let drained = fresh_queue.close();
+        assert_eq!(
+            drained,
+            vec![
+                PanelEvent::MainAppHandoff(JsonValue::from_iter([(
+                    "route",
+                    JsonValue::from("earlier"),
+                )])),
+                PanelEvent::MainAppHandoff(payload),
+            ]
+        );
+        unsubscribe(fresh_sub);
+        reset_events();
     }
 }
