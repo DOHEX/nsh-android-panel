@@ -44,7 +44,7 @@ pub(crate) const JNI_METHOD_CLOSE: (&str, &str) = ("close", "(Landroid/app/Activ
 pub(crate) const JNI_METHOD_ACTIVE_PANEL_ID: (&str, &str) =
     ("activePanelId", "()Ljava/lang/String;");
 
-#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+/// In-memory mirror of active Android **Panel Session** contexts synced over JNI.
 #[derive(Debug, Default)]
 pub(crate) struct AndroidSessionStore {
     sessions: HashMap<String, PanelContext>,
@@ -52,8 +52,8 @@ pub(crate) struct AndroidSessionStore {
     active_id: Option<String>,
 }
 
-#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
 impl AndroidSessionStore {
+    /// Records or updates the started **Panel Session** parsed from `context_json`.
     pub(crate) fn on_session_started(&mut self, panel_id: String, context_json: &str) -> bool {
         let Ok(value) = serde_json::from_str::<JsonValue>(context_json) else {
             return false;
@@ -69,6 +69,7 @@ impl AndroidSessionStore {
         true
     }
 
+    /// Removes `panel_id`, falling back to the most recent remaining live session when active.
     pub(crate) fn on_session_destroyed(&mut self, panel_id: &str) {
         self.sessions.remove(panel_id);
         self.order.retain(|id| id != panel_id);
@@ -77,13 +78,14 @@ impl AndroidSessionStore {
         }
     }
 
+    /// Returns the active **Panel Context**, if any.
     pub(crate) fn current(&self) -> Option<PanelContext> {
         let active = self.active_id.as_ref()?;
         self.sessions.get(active).cloned()
     }
 }
 
-#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+/// Serializes normalized [`PanelOptions`] (excluding caller `params`) as JSON for Android.
 pub(crate) fn encode_open_options_json(options: &PanelOptions) -> String {
     let normalized = options.clone().normalized();
     let mut map = serde_json::Map::new();
@@ -134,7 +136,7 @@ pub(crate) fn encode_open_options_json(options: &PanelOptions) -> String {
     serde_json::to_string(&JsonValue::Object(map)).unwrap_or_else(|_| "{}".to_owned())
 }
 
-#[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+/// Serializes optional caller `params` JSON for transfer as an Intent extra.
 pub(crate) fn encode_params_json(params: Option<&JsonValue>) -> Option<String> {
     params.and_then(|value| serde_json::to_string(value).ok())
 }
@@ -235,9 +237,25 @@ mod platform {
         }
     }
 
-    fn open_on_main_thread(params_json: Option<String>, options_json: String) -> PanelResult {
-        nsh::with_env(|env| {
-            let presenting = nsh::presenting_activity(env).ok().flatten();
+    fn with_bridge_env(
+        action: &str,
+        f: impl FnOnce(&mut JNIEnv<'_>) -> PanelResult,
+    ) -> PanelResult {
+        nsh::with_env(|env| Ok(f(env)))
+            .unwrap_or_else(|err| Err(PanelError::Host(format!("JNI {action} unavailable: {err}"))))
+    }
+
+    fn open_with_context(
+        use_presenting: bool,
+        params_json: Option<String>,
+        options_json: String,
+    ) -> PanelResult {
+        with_bridge_env("open", |env| {
+            let presenting = if use_presenting {
+                nsh::presenting_activity(env).ok().flatten()
+            } else {
+                None
+            };
             let fallback;
             let context = match presenting.as_ref() {
                 Some(activity) => activity.as_obj(),
@@ -246,27 +264,8 @@ mod platform {
                     &fallback
                 }
             };
-            Ok(call_open_with_context(
-                env,
-                context,
-                params_json.as_deref(),
-                &options_json,
-            ))
+            call_open_with_context(env, context, params_json.as_deref(), &options_json)
         })
-        .unwrap_or_else(|err| Err(PanelError::Host(format!("JNI open unavailable: {err}"))))
-    }
-
-    fn open_with_app_context(params_json: Option<String>, options_json: String) -> PanelResult {
-        nsh::with_env(|env| {
-            let context = app_context();
-            Ok(call_open_with_context(
-                env,
-                &context,
-                params_json.as_deref(),
-                &options_json,
-            ))
-        })
-        .unwrap_or_else(|err| Err(PanelError::Host(format!("JNI open unavailable: {err}"))))
     }
 
     fn call_close_with_activity(env: &mut JNIEnv<'_>, activity: &JObject<'_>) -> PanelResult {
@@ -287,25 +286,35 @@ mod platform {
         }
     }
 
-    fn close_on_main_thread() -> PanelResult {
-        nsh::with_env(|env| {
-            let presenting = nsh::presenting_activity(env).ok().flatten();
-            let activity = presenting
-                .as_ref()
-                .map_or_else(JObject::null, |global| unsafe {
-                    JObject::from_raw(global.as_obj().as_raw())
-                });
-            Ok(call_close_with_activity(env, &activity))
+    fn close_with_context(use_presenting: bool) -> PanelResult {
+        with_bridge_env("close", |env| {
+            let presenting = if use_presenting {
+                nsh::presenting_activity(env).ok().flatten()
+            } else {
+                None
+            };
+            let null_obj;
+            let activity = match presenting.as_ref() {
+                Some(global) => global.as_obj(),
+                None => {
+                    null_obj = JObject::null();
+                    &null_obj
+                }
+            };
+            call_close_with_activity(env, activity)
         })
-        .unwrap_or_else(|err| Err(PanelError::Host(format!("JNI close unavailable: {err}"))))
     }
 
-    fn close_without_presenting() -> PanelResult {
-        nsh::with_env(|env| {
-            let activity = JObject::null();
-            Ok(call_close_with_activity(env, &activity))
-        })
-        .unwrap_or_else(|err| Err(PanelError::Host(format!("JNI close unavailable: {err}"))))
+    fn dispatch_bridge_call(f: impl FnOnce() -> PanelResult + Send + 'static) -> PanelFuture {
+        if nsh_core::element::try_os().is_some() {
+            let task = nsh_core::element::run_on_main_thread(f);
+            Box::pin(async move {
+                task.await
+                    .unwrap_or_else(|err| Err(PanelError::Host(err.to_string())))
+            })
+        } else {
+            Box::pin(std::future::ready(f()))
+        }
     }
 
     impl PanelHost for AndroidPanelHost {
@@ -326,31 +335,13 @@ mod platform {
         fn open(&self, options: PanelOptions) -> PanelFuture {
             let params_json = encode_params_json(options.params.as_ref());
             let options_json = encode_open_options_json(&options);
-            if nsh_core::element::try_os().is_some() {
-                let task = nsh_core::element::run_on_main_thread(move || {
-                    open_on_main_thread(params_json, options_json)
-                });
-                Box::pin(async move {
-                    task.await
-                        .unwrap_or_else(|err| Err(PanelError::Host(err.to_string())))
-                })
-            } else {
-                let result = open_with_app_context(params_json, options_json);
-                Box::pin(std::future::ready(result))
-            }
+            let on_main = nsh_core::element::try_os().is_some();
+            dispatch_bridge_call(move || open_with_context(on_main, params_json, options_json))
         }
 
         fn close(&self) -> PanelFuture {
-            if nsh_core::element::try_os().is_some() {
-                let task = nsh_core::element::run_on_main_thread(close_on_main_thread);
-                Box::pin(async move {
-                    task.await
-                        .unwrap_or_else(|err| Err(PanelError::Host(err.to_string())))
-                })
-            } else {
-                let result = close_without_presenting();
-                Box::pin(std::future::ready(result))
-            }
+            let on_main = nsh_core::element::try_os().is_some();
+            dispatch_bridge_call(move || close_with_context(on_main))
         }
 
         fn set_blur(&self, _radius_dp: f32, _duration_ms: Option<u32>) -> PanelFuture {

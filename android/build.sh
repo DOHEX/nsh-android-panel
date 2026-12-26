@@ -185,11 +185,13 @@ tree = sys.argv[1]
 required = [
     'package="io.github.dohex.nsh.panel"',
     'minSdkVersion(0x0101020c)=26',
+    'android:theme(0x01010000)=@0x7f010000',
     'android:name(0x01010003)="io.github.dohex.nsh.panel.PanelActivity"',
     'android:exported(0x01010010)=false',
     'android:taskAffinity(0x01010012)="${applicationId}.panel"',
     'android:excludeFromRecents(0x01010017)=true',
     'android:launchMode(0x0101001d)=2',
+    'android:configChanges(0x0101001f)=',
 ]
 for needle in required:
     if needle not in tree:
@@ -275,9 +277,13 @@ rust_consts = re.findall(
 if not rust_consts:
     raise SystemExit("No JNI_METHOD_* constants found in src/android.rs")
 
+rust_static_names = {name for name, _ in rust_consts}
+if set(java_static.keys()) != rust_static_names:
+    raise SystemExit(
+        f"Public static method set mismatch between PanelBridge.java ({sorted(java_static)}) "
+        f"and src/android.rs JNI_METHOD_* constants ({sorted(rust_static_names)})"
+    )
 for name, desc in rust_consts:
-    if name not in java_static:
-        raise SystemExit(f"Rust JNI_METHOD constant references missing Java public static method: {name}")
     if java_static[name] != desc:
         raise SystemExit(f"JNI descriptor mismatch for PanelBridge.{name}: rust={desc} java={java_static[name]}")
 

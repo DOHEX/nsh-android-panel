@@ -29,7 +29,7 @@ final class PanelSessionRegistry<T> {
         if (ref == null || ref.get() == null) {
             throw new IllegalArgumentException("panel host reference must be live");
         }
-        pruneDead();
+        pruneDeadAndFindLatest();
         String panelId = "panel-" + nextId.getAndIncrement();
         sessions.put(panelId, ref);
         activeId = panelId;
@@ -48,7 +48,7 @@ final class PanelSessionRegistry<T> {
         if (host == null) {
             sessions.remove(panelId);
             if (panelId.equals(activeId)) {
-                activeId = findMostRecentLiveId();
+                activeId = pruneDeadAndFindLatest();
             }
         }
         return host;
@@ -93,13 +93,16 @@ final class PanelSessionRegistry<T> {
         }
         WeakReference<T> removed = sessions.remove(panelId);
         if (panelId.equals(activeId)) {
-            activeId = findMostRecentLiveId();
+            activeId = pruneDeadAndFindLatest();
         }
         return removed != null;
     }
 
     synchronized int liveCount() {
-        pruneDead();
+        String latest = pruneDeadAndFindLatest();
+        if (activeId != null && !sessions.containsKey(activeId)) {
+            activeId = latest;
+        }
         return sessions.size();
     }
 
@@ -116,10 +119,10 @@ final class PanelSessionRegistry<T> {
             }
             sessions.remove(activeId);
         }
-        activeId = findMostRecentLiveId();
+        activeId = pruneDeadAndFindLatest();
     }
 
-    private String findMostRecentLiveId() {
+    private String pruneDeadAndFindLatest() {
         String latest = null;
         Iterator<Map.Entry<String, WeakReference<T>>> it = sessions.entrySet().iterator();
         while (it.hasNext()) {
@@ -131,18 +134,5 @@ final class PanelSessionRegistry<T> {
             }
         }
         return latest;
-    }
-
-    private void pruneDead() {
-        Iterator<Map.Entry<String, WeakReference<T>>> it = sessions.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<String, WeakReference<T>> entry = it.next();
-            if (entry.getValue().get() == null) {
-                it.remove();
-            }
-        }
-        if (activeId != null && !sessions.containsKey(activeId)) {
-            activeId = findMostRecentLiveId();
-        }
     }
 }

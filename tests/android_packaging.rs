@@ -54,13 +54,19 @@ with zipfile.ZipFile(sys.argv[1], "r") as zf:
     assert 'android:launchMode="singleTask"' in manifest
     assert 'android:taskAffinity="${applicationId}.panel"' in manifest
     assert 'android:excludeFromRecents="true"' in manifest
+    assert 'android:theme="@style/NshAndroidPanel.Theme"' in manifest
+    assert 'android:configChanges="' in manifest
+    assert "fontWeightAdjustment" in manifest
+    assert "grammaticalGender" in manifest
     assert "screenOrientation" not in manifest
     r_txt = zf.read("R.txt").decode("utf-8")
     assert "int style NshAndroidPanel_Theme " in r_txt
     themes = zf.read("res/values/themes.xml").decode("utf-8")
     assert 'name="NshAndroidPanel.Theme"' in themes
     assert 'name="android:windowIsTranslucent">true<' in themes
+    assert 'name="android:windowBackground">@android:color/transparent<' in themes
     assert 'name="android:backgroundDimEnabled">false<' in themes
+    assert 'name="android:windowAnimationStyle">@null<' in themes
     jar_bytes = zf.read("classes.jar")
     with zipfile.ZipFile(io.BytesIO(jar_bytes), "r") as jf:
         jar_names = jf.namelist()
