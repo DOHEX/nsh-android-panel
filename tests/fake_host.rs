@@ -472,3 +472,66 @@ fn stop_disposes_subscription_on_unmount_and_explicit_drop() -> Result<(), Strin
     app.wait_for("text:manualHits:1")?;
     Ok(())
 }
+
+#[test]
+fn blur_availability_toggle_preserves_runtime_set_blur_and_unblur_state() -> Result<(), String> {
+    let mut app = start::<LifecycleApp>();
+    app.wait_for("text:supported:true")?;
+
+    app.press("id:open")?;
+    app.wait_for("text:id:panel-1")?;
+
+    // Set runtime blur to 18dp, then toggle system blur off and back on.
+    app.press("id:set-blur")?;
+    app.call_fake(FAKE_NAME, "setBlurSupported", &[JsonValue::Bool(false)])?;
+    let state = app.call_fake(FAKE_NAME, "state", &[])?;
+    assert_eq!(state["session"]["blurRadiusDp"].as_f64(), Some(0.0));
+    assert_eq!(state["session"]["blurEnabled"].as_bool(), Some(false));
+
+    app.call_fake(FAKE_NAME, "setBlurSupported", &[JsonValue::Bool(true)])?;
+    let state = app.call_fake(FAKE_NAME, "state", &[])?;
+    assert_eq!(state["session"]["blurRadiusDp"].as_f64(), Some(18.0));
+    assert_eq!(state["session"]["blurEnabled"].as_bool(), Some(true));
+
+    // Unblur explicitly, then toggle system blur off and back on: must stay unblurred.
+    app.press("id:unblur")?;
+    app.call_fake(FAKE_NAME, "setBlurSupported", &[JsonValue::Bool(false)])?;
+    app.call_fake(FAKE_NAME, "setBlurSupported", &[JsonValue::Bool(true)])?;
+    let state = app.call_fake(FAKE_NAME, "state", &[])?;
+    assert_eq!(state["session"]["blurRadiusDp"].as_f64(), Some(0.0));
+    assert_eq!(state["session"]["blurEnabled"].as_bool(), Some(false));
+    Ok(())
+}
+
+#[test]
+fn in_app_relaunch_clears_prior_external_intent_metadata() -> Result<(), String> {
+    let mut app = start::<LifecycleApp>();
+    app.wait_for("text:supported:true")?;
+
+    app.call_fake(
+        FAKE_NAME,
+        "openExternal",
+        &[json_obj([
+            ("source", JsonValue::from("processText")),
+            (
+                "action",
+                JsonValue::from("android.intent.action.PROCESS_TEXT"),
+            ),
+            ("text", JsonValue::from("selected")),
+            ("subject", JsonValue::from("title")),
+        ])],
+    )?;
+    assert_eq!(
+        Panel::current().and_then(|c| c.action),
+        Some("android.intent.action.PROCESS_TEXT".to_owned())
+    );
+
+    app.press("id:relaunch")?;
+    app.wait_for(r#"text:params:{"step":"second"}"#)?;
+    let ctx = Panel::current().expect("session remains open");
+    assert_eq!(ctx.source.as_str(), "inApp");
+    assert_eq!(ctx.action, None);
+    assert_eq!(ctx.text, None);
+    assert_eq!(ctx.subject, None);
+    Ok(())
+}

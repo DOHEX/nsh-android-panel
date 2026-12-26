@@ -336,3 +336,18 @@ fn panel_source_round_trips_known_and_custom_variants() {
     assert_eq!(PanelSource::parse(""), None);
     assert_eq!(PanelSource::parse("   "), None);
 }
+
+#[test]
+fn context_preserves_explicit_null_params_on_round_trip() {
+    let context = PanelContext {
+        id: "panel-null".to_owned(),
+        source: PanelSource::InApp,
+        blur_enabled: true,
+        params: Some(JsonValue::Null),
+        action: None,
+        text: None,
+        subject: None,
+    };
+    let encoded = encode_context(&context);
+    assert_eq!(parse_context(&encoded), Some(context));
+}

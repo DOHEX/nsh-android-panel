@@ -5,6 +5,7 @@ use std::{
     collections::{HashMap, VecDeque},
     future::Future,
     pin::Pin,
+    rc::Rc,
     sync::{
         Arc, Mutex, MutexGuard, RwLock,
         atomic::{AtomicU64, Ordering},
@@ -107,9 +108,17 @@ pub(crate) fn current_host() -> Arc<dyn PanelHost> {
 /// Kinds of events broadcast through the process-wide event hub.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum EventKind {
-    ParamsChange,
-    BlurChange,
-    MainAppHandoff,
+    ParamsChange = 0,
+    BlurChange = 1,
+    MainAppHandoff = 2,
+}
+
+impl EventKind {
+    pub(crate) const ALL: [EventKind; 3] = [
+        EventKind::ParamsChange,
+        EventKind::BlurChange,
+        EventKind::MainAppHandoff,
+    ];
 }
 
 /// Event delivered to **Panel** subscribers.
@@ -121,7 +130,7 @@ pub(crate) enum PanelEvent {
 }
 
 impl PanelEvent {
-    fn kind(&self) -> EventKind {
+    pub(crate) fn kind(&self) -> EventKind {
         match self {
             Self::ParamsChange(_) => EventKind::ParamsChange,
             Self::BlurChange(_) => EventKind::BlurChange,
@@ -163,15 +172,17 @@ impl EventQueue {
         true
     }
 
-    pub(crate) fn close(&self) {
-        let waker = {
+    pub(crate) fn close(&self) -> Vec<PanelEvent> {
+        let (waker, remaining) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.closed = true;
-            inner.waker.take()
+            let remaining = inner.events.drain(..).collect();
+            (inner.waker.take(), remaining)
         };
         if let Some(waker) = waker {
             waker.wake();
         }
+        remaining
     }
 
     pub(crate) async fn next(&self) -> Option<PanelEvent> {
@@ -261,6 +272,14 @@ impl PanelEventHub {
         self.pending_handoffs.push_back(params);
     }
 
+    fn requeue_handoffs_front(&mut self, mut payloads: Vec<JsonValue>) {
+        for params in payloads.drain(..).rev() {
+            if self.pending_handoffs.len() < MAX_PENDING_HANDOFFS {
+                self.pending_handoffs.push_front(params);
+            }
+        }
+    }
+
     fn reset(&mut self) {
         self.pending_handoffs.clear();
     }
@@ -292,6 +311,35 @@ pub(crate) fn subscribe_queue(kind: EventKind, queue: EventQueue) -> u64 {
 /// Removes subscription `id` from the process-wide event hub.
 pub(crate) fn unsubscribe(id: u64) {
     hub().unsubscribe(id);
+}
+
+/// Returns undelivered **Main App Handoff** payloads to the front of the cold-start queue,
+/// preserving FIFO ordering when a subscriber drops or hot-reloads before draining them.
+pub(crate) fn requeue_handoffs(events: impl IntoIterator<Item = PanelEvent>) {
+    let payloads: Vec<JsonValue> = events
+        .into_iter()
+        .filter_map(|event| match event {
+            PanelEvent::MainAppHandoff(params) => Some(params),
+            _ => None,
+        })
+        .collect();
+    if payloads.is_empty() {
+        return;
+    }
+    let targets = {
+        let mut h = hub();
+        let targets = h.targets_for(EventKind::MainAppHandoff);
+        if targets.is_empty() {
+            h.requeue_handoffs_front(payloads);
+            return;
+        }
+        targets
+    };
+    for params in payloads {
+        for target in &targets {
+            target.deliver(PanelEvent::MainAppHandoff(params.clone()));
+        }
+    }
 }
 
 fn dispatch_event(event: PanelEvent) {
@@ -330,7 +378,8 @@ pub(crate) fn dispatch_main_app_handoff(params: JsonValue) {
 
 // --- Rust listener registration ---------------------------------------------
 
-type LocalListenerMap = RefCell<HashMap<u64, Box<dyn Fn(PanelEvent)>>>;
+type LocalListener = Rc<dyn Fn(PanelEvent)>;
+type LocalListenerMap = RefCell<HashMap<u64, LocalListener>>;
 
 thread_local! {
     static LOCAL_LISTENERS: LocalListenerMap = RefCell::new(HashMap::new());
@@ -346,7 +395,15 @@ struct UnsubscribeGuard {
 impl Drop for UnsubscribeGuard {
     fn drop(&mut self) {
         unsubscribe(self.id);
-        self.queue.close();
+        let remaining = self.queue.close();
+        requeue_handoffs(remaining);
+    }
+}
+
+fn invoke_local(local_id: u64, event: PanelEvent) {
+    let cb = LOCAL_LISTENERS.with(|map| map.borrow().get(&local_id).cloned());
+    if let Some(cb) = cb {
+        cb(event);
     }
 }
 
@@ -355,7 +412,8 @@ impl Drop for UnsubscribeGuard {
 /// Inside an NSH engine (`try_os().is_some()`), events are delivered on the engine thread via
 /// a spawned task so `!Send` signals can be updated directly and cleanup runs automatically on
 /// owner teardown or `Stop`. Outside an engine (plain unit tests), events targeting the
-/// registering thread invoke the closure synchronously.
+/// registering thread invoke the closure after releasing the map borrow so self-unsubscription
+/// and re-entrant subscription cannot panic.
 pub(crate) fn subscribe_rust(kind: EventKind, listener: impl Fn(PanelEvent) + 'static) -> Stop {
     if !current_host().is_supported() {
         return Stop::new(|| {});
@@ -376,7 +434,8 @@ pub(crate) fn subscribe_rust(kind: EventKind, listener: impl Fn(PanelEvent) + 's
         });
         return Stop::new(move || {
             unsubscribe(sub_id);
-            queue.close();
+            let remaining = queue.close();
+            requeue_handoffs(remaining);
             task.cancel();
         });
     }
@@ -384,24 +443,16 @@ pub(crate) fn subscribe_rust(kind: EventKind, listener: impl Fn(PanelEvent) + 's
     let local_id = NEXT_LOCAL_ID.fetch_add(1, Ordering::Relaxed);
     let thread_id = std::thread::current().id();
     LOCAL_LISTENERS.with(|map| {
-        map.borrow_mut().insert(local_id, Box::new(listener));
+        map.borrow_mut().insert(local_id, Rc::new(listener));
     });
     let callback: Arc<dyn Fn(PanelEvent) + Send + Sync> = Arc::new(move |event| {
         if std::thread::current().id() == thread_id {
-            LOCAL_LISTENERS.with(|map| {
-                if let Some(cb) = map.borrow().get(&local_id) {
-                    cb(event);
-                }
-            });
+            invoke_local(local_id, event);
         }
     });
     let (sub_id, drained) = hub().subscribe(kind, SubscriberTarget::Callback(callback));
     for params in drained {
-        LOCAL_LISTENERS.with(|map| {
-            if let Some(cb) = map.borrow().get(&local_id) {
-                cb(PanelEvent::MainAppHandoff(params));
-            }
-        });
+        invoke_local(local_id, PanelEvent::MainAppHandoff(params));
     }
     Stop::new(move || {
         unsubscribe(sub_id);
@@ -409,4 +460,42 @@ pub(crate) fn subscribe_rust(kind: EventKind, listener: impl Fn(PanelEvent) + 's
             map.borrow_mut().remove(&local_id);
         });
     })
+}
+
+#[cfg(test)]
+pub(crate) fn test_lock() -> MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::FakePanelHost;
+
+    #[test]
+    fn non_engine_listener_can_self_unsubscribe_without_borrow_panic() {
+        let _guard = test_lock();
+        let fake = FakePanelHost::new();
+        fake.install_as_host();
+        fake.reset();
+
+        let hits = Rc::new(Cell::new(0_u32));
+        let slot: Rc<RefCell<Option<Stop>>> = Rc::new(RefCell::new(None));
+        let hits_cb = hits.clone();
+        let slot_cb = slot.clone();
+        let stop = crate::Panel::on_blur_change(move |_| {
+            hits_cb.set(hits_cb.get() + 1);
+            slot_cb.borrow_mut().take();
+        });
+        *slot.borrow_mut() = Some(stop);
+
+        fake.set_blur_supported(false);
+        fake.set_blur_supported(true);
+        assert_eq!(hits.get(), 1);
+        fake.reset();
+        set_host(None);
+    }
 }

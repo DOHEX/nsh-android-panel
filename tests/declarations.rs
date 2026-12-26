@@ -44,8 +44,7 @@ fn generated_typescript_declarations_cover_panel_api_and_types() {
     for expected_method in [
         "isSupported(): boolean;",
         "isBlurSupported(): boolean;",
-        "parseContext(",
-        "PanelContext | null",
+        "parseContext(hostParams?: unknown | null): PanelContext | null;",
         "open(options?: PanelOptions | null): Promise<void>;",
         "close(): Promise<void>;",
         "setBlur(radiusDp: number, durationMs?: number | null): Promise<void>;",
@@ -58,6 +57,30 @@ fn generated_typescript_declarations_cover_panel_api_and_types() {
         assert!(
             dts.contains(expected_method),
             "missing `{expected_method}` in generated declarations:\n{dts}"
+        );
+    }
+
+    for expected_field in [
+        "blurEnabled: boolean;",
+        "blurRadiusDp?: number;",
+        "blurInMs?: number;",
+        "blurOutMs?: number;",
+        "dimAmount?: number;",
+        "statusBarAppearance?: BarAppearance;",
+        "navigationBarAppearance?: BarAppearance;",
+        "softInputMode?: SoftInputMode;",
+        "showWhenLocked?: boolean;",
+        "closeOnStop?: boolean;",
+        "systemTransition?: boolean;",
+        "devServerUrl?: string | null;",
+        "closePanel?: boolean;",
+        "action?: string | null;",
+        "text?: string | null;",
+        "subject?: string | null;",
+    ] {
+        assert!(
+            dts.contains(expected_field),
+            "missing `{expected_field}` in generated declarations:\n{dts}"
         );
     }
 

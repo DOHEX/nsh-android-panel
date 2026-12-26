@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use nsh_core::{JsonValue, fake::Fake};
 
 use crate::{
-    context::encode_context,
+    context::{encode_context, optional_string},
     host::{self, PanelFuture, PanelHost},
     types::{OpenMainAppOptions, PanelContext, PanelError, PanelOptions, PanelSource},
 };
@@ -24,6 +24,10 @@ pub struct FakeSession {
     pub blur_radius_dp: f32,
     /// Duration in milliseconds of the most recent blur change request, if any.
     pub last_blur_duration_ms: Option<u32>,
+    /// Whether the session currently requests blur (preserved across system availability toggles).
+    requested_blur_enabled: bool,
+    /// Most recently requested blur radius in `dp` (preserved across system availability toggles).
+    requested_blur_radius_dp: f32,
 }
 
 /// Record of a **Main App Handoff** triggered via `Panel.openMainApp`.
@@ -33,6 +37,15 @@ pub struct MainAppLaunch {
     pub params: Option<JsonValue>,
     /// Whether the launch requested closing the active **Panel Session**.
     pub closed_panel: bool,
+}
+
+struct LaunchRequest {
+    source: PanelSource,
+    params: Option<JsonValue>,
+    action: Option<String>,
+    text: Option<String>,
+    subject: Option<String>,
+    options: PanelOptions,
 }
 
 #[derive(Debug)]
@@ -56,6 +69,26 @@ impl Default for FakeState {
             main_app_launches: Vec::new(),
             open_count: 0,
             close_count: 0,
+        }
+    }
+}
+
+impl FakeState {
+    fn effective_blur_supported(&self) -> bool {
+        self.supported && self.blur_supported
+    }
+
+    fn apply_effective_blur(&mut self) {
+        let available = self.effective_blur_supported();
+        if let Some(session) = self.session.as_mut() {
+            if available && session.requested_blur_enabled && session.requested_blur_radius_dp > 0.0
+            {
+                session.context.blur_enabled = true;
+                session.blur_radius_dp = session.requested_blur_radius_dp;
+            } else {
+                session.context.blur_enabled = false;
+                session.blur_radius_dp = 0.0;
+            }
         }
     }
 }
@@ -89,31 +122,31 @@ impl FakePanelHost {
 
     /// Sets whether the fake host reports platform **Panel** support (`isSupported`).
     pub fn set_supported(&self, supported: bool) {
-        self.lock().supported = supported;
+        let blur_change = {
+            let mut state = self.lock();
+            let before = state.effective_blur_supported();
+            state.supported = supported;
+            state.apply_effective_blur();
+            let after = state.effective_blur_supported();
+            (before != after).then_some(after)
+        };
+        if let Some(enabled) = blur_change {
+            host::dispatch_blur_change(enabled);
+        }
     }
 
     /// Sets whether the fake host reports **Cross-Window Blur** support and emits `onBlurChange` when changed.
     pub fn set_blur_supported(&self, blur_supported: bool) {
-        let changed = {
+        let blur_change = {
             let mut state = self.lock();
-            if state.blur_supported == blur_supported {
-                false
-            } else {
-                state.blur_supported = blur_supported;
-                if let Some(session) = state.session.as_mut() {
-                    if blur_supported && session.options.blur {
-                        session.context.blur_enabled = true;
-                        session.blur_radius_dp = session.options.blur_radius_dp;
-                    } else {
-                        session.context.blur_enabled = false;
-                        session.blur_radius_dp = 0.0;
-                    }
-                }
-                true
-            }
+            let before = state.effective_blur_supported();
+            state.blur_supported = blur_supported;
+            state.apply_effective_blur();
+            let after = state.effective_blur_supported();
+            (before != after).then_some(after)
         };
-        if changed {
-            host::dispatch_blur_change(blur_supported);
+        if let Some(enabled) = blur_change {
+            host::dispatch_blur_change(enabled);
         }
     }
 
@@ -127,58 +160,15 @@ impl FakePanelHost {
         subject: Option<String>,
         options: PanelOptions,
     ) -> PanelContext {
-        let normalized = options.normalized();
-        let (context, relaunched_params) = {
-            let mut state = self.lock();
-            state.open_count += 1;
-            let blur_enabled = normalized.blur && state.blur_supported;
-            let blur_radius_dp = if blur_enabled {
-                normalized.blur_radius_dp
-            } else {
-                0.0
-            };
-
-            if let Some(session) = state.session.as_mut() {
-                session.context.source = source;
-                session.context.blur_enabled = blur_enabled;
-                session.context.params = params.clone();
-                session.context.action = action;
-                session.context.text = text;
-                session.context.subject = subject;
-                session.options = normalized;
-                session.blur_radius_dp = blur_radius_dp;
-                session.last_blur_duration_ms = Some(session.options.blur_in_ms);
-                (
-                    session.context.clone(),
-                    Some(params.unwrap_or(JsonValue::Null)),
-                )
-            } else {
-                let id = format!("panel-{}", state.next_id);
-                state.next_id += 1;
-                let context = PanelContext {
-                    id,
-                    source,
-                    blur_enabled,
-                    params,
-                    action,
-                    text,
-                    subject,
-                };
-                let blur_in_ms = normalized.blur_in_ms;
-                state.session = Some(FakeSession {
-                    context: context.clone(),
-                    options: normalized,
-                    blur_radius_dp,
-                    last_blur_duration_ms: Some(blur_in_ms),
-                });
-                (context, None)
-            }
-        };
-
-        if let Some(updated_params) = relaunched_params {
-            host::dispatch_params_change(updated_params);
-        }
-        context
+        self.open_session(LaunchRequest {
+            source,
+            params,
+            action,
+            text,
+            subject,
+            options,
+        })
+        .expect("external launch checks supported separately")
     }
 
     /// Returns a snapshot of the active **Panel Session**, if any.
@@ -207,6 +197,81 @@ impl FakePanelHost {
     /// Returns how many times an active **Panel Session** has been closed.
     pub fn close_count(&self) -> u64 {
         self.lock().close_count
+    }
+
+    fn open_session(&self, launch: LaunchRequest) -> Result<PanelContext, PanelError> {
+        let normalized = launch.options.normalized();
+        let (context, relaunched_params) = {
+            let mut state = self.lock();
+            if !state.supported {
+                return Err(PanelError::Unavailable);
+            }
+            state.open_count += 1;
+            let requested_blur_enabled = normalized.blur && normalized.blur_radius_dp > 0.0;
+            let requested_blur_radius_dp = if requested_blur_enabled {
+                normalized.blur_radius_dp
+            } else {
+                0.0
+            };
+            let blur_enabled = requested_blur_enabled && state.effective_blur_supported();
+            let blur_radius_dp = if blur_enabled {
+                requested_blur_radius_dp
+            } else {
+                0.0
+            };
+            let blur_in_ms = normalized.blur_in_ms;
+
+            if let Some(session) = state.session.as_mut() {
+                session.context.source = launch.source;
+                session.context.blur_enabled = blur_enabled;
+                session.context.params = launch.params.clone();
+                session.context.action = launch.action;
+                session.context.text = launch.text;
+                session.context.subject = launch.subject;
+                session.options = normalized;
+                session.blur_radius_dp = blur_radius_dp;
+                session.last_blur_duration_ms = Some(blur_in_ms);
+                session.requested_blur_enabled = requested_blur_enabled;
+                session.requested_blur_radius_dp = requested_blur_radius_dp;
+                (
+                    session.context.clone(),
+                    Some(launch.params.unwrap_or(JsonValue::Null)),
+                )
+            } else {
+                let id = format!("panel-{}", state.next_id);
+                state.next_id += 1;
+                let context = PanelContext {
+                    id,
+                    source: launch.source,
+                    blur_enabled,
+                    params: launch.params,
+                    action: launch.action,
+                    text: launch.text,
+                    subject: launch.subject,
+                };
+                state.session = Some(FakeSession {
+                    context: context.clone(),
+                    options: normalized,
+                    blur_radius_dp,
+                    last_blur_duration_ms: Some(blur_in_ms),
+                    requested_blur_enabled,
+                    requested_blur_radius_dp,
+                });
+                (context, None)
+            }
+        };
+
+        if let Some(updated_params) = relaunched_params {
+            host::dispatch_params_change(updated_params);
+        }
+        Ok(context)
+    }
+
+    fn close_session(&self) {
+        let mut state = self.lock();
+        if state.supported && state.session.take().is_some() {
+            state.close_count += 1;
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, FakeState> {
@@ -293,8 +358,7 @@ impl PanelHost for FakePanelHost {
     }
 
     fn is_blur_supported(&self) -> bool {
-        let state = self.lock();
-        state.supported && state.blur_supported
+        self.lock().effective_blur_supported()
     }
 
     fn current(&self) -> Option<PanelContext> {
@@ -305,69 +369,22 @@ impl PanelHost for FakePanelHost {
     }
 
     fn open(&self, options: PanelOptions) -> PanelFuture {
-        let normalized = options.normalized();
-        let outcome = {
-            let mut state = self.lock();
-            if !state.supported {
-                Err(PanelError::Unavailable)
-            } else {
-                state.open_count += 1;
-                let blur_enabled = normalized.blur && state.blur_supported;
-                let blur_radius_dp = if blur_enabled {
-                    normalized.blur_radius_dp
-                } else {
-                    0.0
-                };
-                let params = normalized.params.clone();
-                if let Some(session) = state.session.as_mut() {
-                    session.context.source = PanelSource::InApp;
-                    session.context.blur_enabled = blur_enabled;
-                    session.context.params = params.clone();
-                    session.context.action = None;
-                    session.context.text = None;
-                    session.context.subject = None;
-                    session.options = normalized;
-                    session.blur_radius_dp = blur_radius_dp;
-                    session.last_blur_duration_ms = Some(session.options.blur_in_ms);
-                    Ok(Some(params.unwrap_or(JsonValue::Null)))
-                } else {
-                    let id = format!("panel-{}", state.next_id);
-                    state.next_id += 1;
-                    let blur_in_ms = normalized.blur_in_ms;
-                    state.session = Some(FakeSession {
-                        context: PanelContext {
-                            id,
-                            source: PanelSource::InApp,
-                            blur_enabled,
-                            params,
-                            action: None,
-                            text: None,
-                            subject: None,
-                        },
-                        options: normalized,
-                        blur_radius_dp,
-                        last_blur_duration_ms: Some(blur_in_ms),
-                    });
-                    Ok(None)
-                }
-            }
-        };
-
-        match outcome {
-            Ok(Some(updated_params)) => {
-                host::dispatch_params_change(updated_params);
-                Box::pin(std::future::ready(Ok(())))
-            }
-            Ok(None) => Box::pin(std::future::ready(Ok(()))),
-            Err(error) => Box::pin(std::future::ready(Err(error))),
-        }
+        let params = options.params.clone();
+        let result = self
+            .open_session(LaunchRequest {
+                source: PanelSource::InApp,
+                params,
+                action: None,
+                text: None,
+                subject: None,
+                options,
+            })
+            .map(|_| ());
+        Box::pin(std::future::ready(result))
     }
 
     fn close(&self) -> PanelFuture {
-        let mut state = self.lock();
-        if state.supported && state.session.take().is_some() {
-            state.close_count += 1;
-        }
+        self.close_session();
         Box::pin(std::future::ready(Ok(())))
     }
 
@@ -375,11 +392,13 @@ impl PanelHost for FakePanelHost {
         let clamped = crate::types::clamp_non_negative(radius_dp);
         let mut state = self.lock();
         if state.supported {
-            let blur_supported = state.blur_supported;
+            let available = state.effective_blur_supported();
             if let Some(session) = state.session.as_mut() {
-                if blur_supported {
+                session.requested_blur_enabled = clamped > 0.0;
+                session.requested_blur_radius_dp = clamped;
+                if available && clamped > 0.0 {
                     session.blur_radius_dp = clamped;
-                    session.context.blur_enabled = clamped > 0.0;
+                    session.context.blur_enabled = true;
                 } else {
                     session.blur_radius_dp = 0.0;
                     session.context.blur_enabled = false;
@@ -395,6 +414,8 @@ impl PanelHost for FakePanelHost {
         if state.supported
             && let Some(session) = state.session.as_mut()
         {
+            session.requested_blur_enabled = false;
+            session.requested_blur_radius_dp = 0.0;
             session.blur_radius_dp = 0.0;
             session.context.blur_enabled = false;
             session.last_blur_duration_ms = duration_ms.or(Some(session.options.blur_out_ms));
@@ -435,17 +456,6 @@ fn require_bool(args: &[JsonValue], index: usize, label: &str) -> Result<bool, S
         .ok_or_else(|| format!("{label} must be a boolean"))
 }
 
-fn optional_string_field(
-    object: &nsh_core::element::__private::JsonMap<String, JsonValue>,
-    key: &str,
-) -> Result<Option<String>, String> {
-    match object.get(key) {
-        None | Some(JsonValue::Null) => Ok(None),
-        Some(JsonValue::String(value)) => Ok(Some(value.clone())),
-        Some(_) => Err(format!("`{key}` must be a string")),
-    }
-}
-
 impl Fake for FakePanelHost {
     fn install(&self) {
         self.reset();
@@ -467,45 +477,54 @@ impl Fake for FakePanelHost {
             }
             "emitParams" => {
                 let params = args.first().cloned().unwrap_or(JsonValue::Null);
-                if let Some(session) = self.lock().session.as_mut() {
-                    session.context.params = if params.is_null() {
-                        None
+                let should_emit = {
+                    let mut state = self.lock();
+                    if !state.supported {
+                        false
                     } else {
-                        Some(params.clone())
-                    };
+                        if let Some(session) = state.session.as_mut() {
+                            session.context.params = if params.is_null() {
+                                None
+                            } else {
+                                Some(params.clone())
+                            };
+                        }
+                        true
+                    }
+                };
+                if should_emit {
+                    host::dispatch_params_change(params);
                 }
-                host::dispatch_params_change(params);
                 Ok(JsonValue::Null)
             }
             "openExternal" => {
                 let payload = args
                     .first()
-                    .and_then(JsonValue::as_object)
+                    .filter(|v| v.is_object())
                     .ok_or("openExternal expects an object argument")?;
-                let source = match optional_string_field(payload, "source")? {
+                let source = match optional_string(payload, "source")? {
                     Some(raw) => PanelSource::parse(&raw)
                         .ok_or_else(|| format!("invalid PanelSource `{raw}`"))?,
                     None => PanelSource::External,
                 };
                 let params = payload.get("params").filter(|v| !v.is_null()).cloned();
-                let action = optional_string_field(payload, "action")?;
-                let text = optional_string_field(payload, "text")?;
-                let subject = optional_string_field(payload, "subject")?;
-                let context = self.open_external(
-                    source,
-                    params,
-                    action,
-                    text,
-                    subject,
-                    PanelOptions::default(),
-                );
+                let action = optional_string(payload, "action")?;
+                let text = optional_string(payload, "text")?;
+                let subject = optional_string(payload, "subject")?;
+                let context = self
+                    .open_session(LaunchRequest {
+                        source,
+                        params,
+                        action,
+                        text,
+                        subject,
+                        options: PanelOptions::default(),
+                    })
+                    .map_err(|error| error.to_string())?;
                 Ok(encode_context(&context))
             }
             "close" => {
-                let mut state = self.lock();
-                if state.supported && state.session.take().is_some() {
-                    state.close_count += 1;
-                }
+                self.close_session();
                 Ok(JsonValue::Null)
             }
             "hostParams" => Ok(self.host_params().unwrap_or(JsonValue::Null)),

@@ -130,35 +130,24 @@ impl JsListener {
 
 type ListenerEntry = (u64, JsListener);
 
+#[derive(Default)]
+struct ListenerChannel {
+    entries: RefCell<Vec<ListenerEntry>>,
+    sub_id: Cell<Option<u64>>,
+}
+
 /// Per-VM subscription registry ensuring clean disposal on unmount, hot reload, or VM shutdown.
 #[derive(Default)]
 struct JsListeners {
     next_id: Cell<u64>,
-    params: RefCell<Vec<ListenerEntry>>,
-    blur: RefCell<Vec<ListenerEntry>>,
-    handoff: RefCell<Vec<ListenerEntry>>,
-    params_sub: Cell<Option<u64>>,
-    blur_sub: Cell<Option<u64>>,
-    handoff_sub: Cell<Option<u64>>,
+    channels: [ListenerChannel; 3],
     queue: RefCell<Option<EventQueue>>,
     started: Cell<bool>,
 }
 
 impl JsListeners {
-    fn list(&self, kind: EventKind) -> &RefCell<Vec<ListenerEntry>> {
-        match kind {
-            EventKind::ParamsChange => &self.params,
-            EventKind::BlurChange => &self.blur,
-            EventKind::MainAppHandoff => &self.handoff,
-        }
-    }
-
-    fn sub_slot(&self, kind: EventKind) -> &Cell<Option<u64>> {
-        match kind {
-            EventKind::ParamsChange => &self.params_sub,
-            EventKind::BlurChange => &self.blur_sub,
-            EventKind::MainAppHandoff => &self.handoff_sub,
-        }
+    fn channel(&self, kind: EventKind) -> &ListenerChannel {
+        &self.channels[kind as usize]
     }
 
     fn ensure_queue(&self, cx: &CallCx<'_>, weak: Weak<Self>) -> EventQueue {
@@ -180,21 +169,23 @@ impl JsListeners {
     fn add(&self, kind: EventKind, listener: JsListener, cx: &CallCx<'_>, weak: Weak<Self>) -> u64 {
         let id = self.next_id.get().wrapping_add(1).max(1);
         self.next_id.set(id);
-        let first = self.list(kind).borrow().is_empty();
-        self.list(kind).borrow_mut().push((id, listener));
-        if first && self.sub_slot(kind).get().is_none() {
+        let channel = self.channel(kind);
+        let first = channel.entries.borrow().is_empty();
+        channel.entries.borrow_mut().push((id, listener));
+        if first && channel.sub_id.get().is_none() {
             let queue = self.ensure_queue(cx, weak);
             let sub_id = host::subscribe_queue(kind, queue);
-            self.sub_slot(kind).set(Some(sub_id));
+            channel.sub_id.set(Some(sub_id));
         }
         id
     }
 
     fn remove(&self, kind: EventKind, id: u64) {
-        let mut list = self.list(kind).borrow_mut();
+        let channel = self.channel(kind);
+        let mut list = channel.entries.borrow_mut();
         list.retain(|(entry_id, _)| *entry_id != id);
         if list.is_empty()
-            && let Some(sub_id) = self.sub_slot(kind).take()
+            && let Some(sub_id) = channel.sub_id.take()
         {
             host::unsubscribe(sub_id);
         }
@@ -203,18 +194,16 @@ impl JsListeners {
 
 impl Local for JsListeners {
     fn close(&self) {
-        for kind in [
-            EventKind::ParamsChange,
-            EventKind::BlurChange,
-            EventKind::MainAppHandoff,
-        ] {
-            self.list(kind).borrow_mut().clear();
-            if let Some(sub_id) = self.sub_slot(kind).take() {
+        for kind in EventKind::ALL {
+            let channel = self.channel(kind);
+            channel.entries.borrow_mut().clear();
+            if let Some(sub_id) = channel.sub_id.take() {
                 host::unsubscribe(sub_id);
             }
         }
         if let Some(queue) = self.queue.borrow_mut().take() {
-            queue.close();
+            let remaining = queue.close();
+            host::requeue_handoffs(remaining);
         }
     }
 }
@@ -225,14 +214,14 @@ async fn deliver(listeners: Weak<JsListeners>) {
     };
     while let Some(event) = queue.next().await {
         let Some(vm) = listeners.upgrade() else {
+            host::requeue_handoffs([event]);
             return;
         };
-        let kind = match &event {
-            PanelEvent::ParamsChange(_) => EventKind::ParamsChange,
-            PanelEvent::BlurChange(_) => EventKind::BlurChange,
-            PanelEvent::MainAppHandoff(_) => EventKind::MainAppHandoff,
-        };
-        let entries = vm.list(kind).borrow().clone();
+        let entries = vm.channel(event.kind()).entries.borrow().clone();
+        if entries.is_empty() {
+            host::requeue_handoffs([event]);
+            continue;
+        }
         for (_, listener) in entries {
             listener.post(&event);
         }
@@ -263,9 +252,13 @@ mod tests {
         task::{Context, Poll, Waker},
     };
 
-    use nsh_core::element::{CallbackHandle, ClassInstance, JsHost, JsKind, JsRaw, PropError, Ret};
+    use nsh_core::element::{
+        Arg, CallbackHandle, ClassInstance, JsCall, JsHost, JsIn, JsKind, JsRaw, PropError, Ret,
+        TaskStart,
+    };
 
     use super::*;
+    use crate::FakePanelHost;
 
     fn block_on_ready<F: Future>(future: F) -> F::Output {
         let mut cx = Context::from_waker(Waker::noop());
@@ -278,12 +271,14 @@ mod tests {
     type CleanupSlots = Rc<RefCell<Vec<Option<Box<dyn FnOnce()>>>>>;
 
     #[derive(Default)]
-    struct TestStopHost {
+    struct TestJsHost {
         functions: RefCell<Vec<Box<dyn Fn()>>>,
         cleanups: CleanupSlots,
+        tasks: RefCell<Vec<TaskStart>>,
+        posted: Rc<Cell<u32>>,
     }
 
-    impl TestStopHost {
+    impl TestJsHost {
         fn call_fn(&self, raw: JsRaw) {
             (self.functions.borrow()[raw.0[0] as usize])();
         }
@@ -296,9 +291,9 @@ mod tests {
         }
     }
 
-    impl JsHost for TestStopHost {
+    impl JsHost for TestJsHost {
         fn kind(&self, _v: JsRaw) -> JsKind {
-            JsKind::Undefined
+            JsKind::Function
         }
         fn bool(&self, _v: JsRaw) -> Option<bool> {
             None
@@ -346,7 +341,9 @@ mod tests {
             None
         }
         fn callback(&self, _v: JsRaw) -> Option<Rc<dyn CallbackHandle>> {
-            None
+            Some(Rc::new(RecordingHandle {
+                posted: self.posted.clone(),
+            }))
         }
         fn free(&self, _v: JsRaw) {}
         fn undefined(&self) -> JsRaw {
@@ -400,6 +397,9 @@ mod tests {
         fn construct(&self, _instance: Rc<dyn ClassInstance>) -> Result<JsRaw, PropError> {
             Ok(JsRaw([0, 0]))
         }
+        fn start_task(&self, task: TaskStart) {
+            self.tasks.borrow_mut().push(task);
+        }
         fn on_cleanup(&self, f: Box<dyn FnOnce()>) -> Box<dyn FnOnce()> {
             let idx = {
                 let mut cleanups = self.cleanups.borrow_mut();
@@ -416,8 +416,23 @@ mod tests {
         }
     }
 
+    struct RecordingHandle {
+        posted: Rc<Cell<u32>>,
+    }
+
+    impl CallbackHandle for RecordingHandle {
+        fn call_now(&self, _call: JsCall) {
+            panic!("not used");
+        }
+        fn post(&self, _call: JsCall) {
+            self.posted.set(self.posted.get() + 1);
+        }
+    }
+
     #[test]
     fn panel_module_open_rejects_with_unavailable_code_without_host() {
+        let _guard = host::test_lock();
+        host::set_host(None);
         let error =
             block_on_ready(PanelModule::open(None)).expect_err("open without a host must reject");
         assert_eq!(error.code(), Some("ERR_FEATURE_UNAVAILABLE_ON_PLATFORM"));
@@ -425,7 +440,7 @@ mod tests {
 
     #[test]
     fn stop_auto_disposes_on_owner_cleanup_and_explicit_call_is_idempotent() {
-        let host = TestStopHost::default();
+        let host = TestJsHost::default();
         let disposed = Rc::new(Cell::new(0_u32));
 
         let disposed_a = disposed.clone();
@@ -444,5 +459,54 @@ mod tests {
         host.call_fn(stop_b.into_raw());
         host.run_cleanups();
         assert_eq!(disposed_b.get(), 1);
+    }
+
+    #[test]
+    fn js_listeners_requeue_undelivered_handoffs_on_vm_close_and_dispose_on_cleanup() {
+        let _guard = host::test_lock();
+        let fake = FakePanelHost::new();
+        fake.install_as_host();
+        fake.reset();
+
+        // Queue a cold-start handoff before any VM subscribes.
+        host::dispatch_main_app_handoff(JsonValue::from_iter([("route", JsonValue::from("home"))]));
+
+        let js_host = TestJsHost::default();
+        let sys_a = System::default();
+        let cx = CallCx::new(&js_host);
+        let cb_a =
+            Callback::<JsonValue>::from_js(JsIn::new(&js_host, JsRaw([0, 0]))).expect("callback");
+        let _stop_js = PanelModule::on_main_app_handoff(cb_a, sys_a.clone(), cx)
+            .into_js(&js_host)
+            .expect("convert Stop to JS");
+        let vm_a = sys_a.locals.get::<JsListeners>();
+
+        // Owner cleanup removes listener before deliver loop runs; closing VM requeues handoff.
+        js_host.run_cleanups();
+        assert!(
+            vm_a.channel(EventKind::MainAppHandoff)
+                .entries
+                .borrow()
+                .is_empty()
+        );
+        sys_a.locals.close_all();
+
+        // A new VM subscribing after hot reload still receives the queued handoff.
+        let sys_b = System::default();
+        let cb_b =
+            Callback::<JsonValue>::from_js(JsIn::new(&js_host, JsRaw([0, 0]))).expect("callback");
+        let _stop_b = PanelModule::on_main_app_handoff(cb_b, sys_b.clone(), cx);
+        let vm_b = sys_b.locals.get::<JsListeners>();
+        let queued = vm_b.queue.borrow().clone().expect("queue created").close();
+        assert_eq!(
+            queued,
+            vec![PanelEvent::MainAppHandoff(JsonValue::from_iter([(
+                "route",
+                JsonValue::from("home"),
+            )]))]
+        );
+        sys_b.locals.close_all();
+        fake.reset();
+        host::set_host(None);
     }
 }
